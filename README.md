@@ -8,7 +8,7 @@
 
 This repository showcases an **Agentic AI-powered Autonomous QA Agent** that transforms Jira user stories into executable Playwright tests, performs intelligent execution, AI-assisted locator self-healing using Playwright MCP, and generates actionable execution reports.
 
-It serves as a reference implementation of an enterprise AI Quality Engineering platform built using **LLMs, LangChain, LangGraph, RAG, Playwright MCP, DeepEval, TypeScript, and Python**.
+It serves as a reference implementation of an enterprise AI Quality Engineering platform built using **LLMs, LangChain, RAG, Playwright MCP, DeepEval, TypeScript, and Python**.
 
 ---
 
@@ -67,7 +67,7 @@ The platform has been designed to be modular and extensible, enabling future AI 
 | Area | Technologies |
 |------|--------------|
 | AI | Agentic AI, LLMs |
-| Orchestration | LangChain, LangGraph |
+| Orchestration | LangChain |
 | Retrieval | RAG |
 | Browser Automation | Playwright, Playwright MCP |
 | Languages | TypeScript, Python |
