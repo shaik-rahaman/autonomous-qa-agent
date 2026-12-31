@@ -10,7 +10,9 @@ import { FileManager } from '../utils/file-manager';
 import { executorService } from '../execution/executor-service';
 import path from 'path';
 import fs from 'fs';
+import { createHash } from 'crypto';
 import { runWithLangChain } from '../orchestrator/langchain.orchestrator';
+import { isHealingEnabled } from '../config/healing';
 import { scriptExecutor, ExecuteScriptRequest, SelfHealingLabRequest } from '../services/script-executor';
 
 const router = Router();
@@ -53,7 +55,7 @@ router.post('/generate-test', async (req: Request, res: Response) => {
     });
 
     // Generate meaningful file name from test steps based on unique keywords
-    const fileName = generateFileName(testSteps);
+    const fileName = generateFileName(testSteps, url);
 
     // Save Gherkin file (will overwrite if exists)
     const gherkinFileResult = FileManager.saveGherkinFile(fileName, result.gherkin);
@@ -189,6 +191,12 @@ router.post('/execute', async (req: Request, res: Response) => {
       });
     }
 
+    try {
+      scriptExecutor.resolveGeneratedTestPath(fileName);
+    } catch {
+      return res.status(404).json({ error: `Test file not found: ${fileName}` });
+    }
+
     logger.info('Execution requested for', fileName);
 
     // Execute the test with self-healing support
@@ -278,6 +286,9 @@ router.get('/execution/:id', (req: Request, res: Response) => {
         total: result.totalTests,
       },
       errors: result.errors,
+      healed: (result as any).healed,
+      reused: (result as any).reused,
+      healingDetails: result.healingDetails,
       reportUrl,
     });
   } catch (error) {
@@ -350,7 +361,7 @@ router.get('/debug/error-object', (req: Request, res: Response) => {
   router.get('/debug/env', (req: Request, res: Response) => {
     try {
       const env = {
-        HEALING_ENABLED: process.env.HEALING_ENABLED === 'true',
+        HEALING_ENABLED: isHealingEnabled(),
         HEALING_AUTO_VERIFY: process.env.HEALING_AUTO_VERIFY === 'true',
         GROQ_API_KEY_present: !!process.env.GROQ_API_KEY,
         MCP_SERVER_URL_present: !!process.env.MCP_SERVER_URL,
@@ -361,7 +372,7 @@ router.get('/debug/error-object', (req: Request, res: Response) => {
 
       logger.info('GET /debug/env', env);
 
-            // (debug/env returns environment info only)
+      res.json(env);
     } catch (e) {
       logger.error('Failed to read env for /debug/env', e);
       res.status(500).json({ success: false, error: 'Failed to read env' });
@@ -502,7 +513,7 @@ router.get('/executions', (req: Request, res: Response) => {
 /**
  * Generate file name from test steps
  */
-function generateFileName(testSteps: string): string {
+function generateFileName(testSteps: string, url: string): string {
   // Extract unique and meaningful keywords from test steps
   const text = testSteps.toLowerCase();
   
@@ -535,7 +546,10 @@ function generateFileName(testSteps: string): string {
   const nameArray = Array.from(uniqueWords).slice(0, 4);
   const name = nameArray.length > 0 ? nameArray.join('-') : 'test';
   
-  return `${name}.spec.ts`;
+  // Keywords alone are not unique, so different tests could overwrite each other.
+  // The same steps and URL still map to the same file.
+  const hash = createHash('sha256').update(`${url}\n${testSteps}`).digest('hex').slice(0, 8);
+  return `${name}-${hash}.spec.ts`;
 }
 
 /**

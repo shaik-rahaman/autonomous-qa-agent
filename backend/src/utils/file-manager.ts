@@ -10,6 +10,7 @@ import { logger } from './logger';
 import { FileMetadata } from '../types';
 import { resolvePwAiAgentsGeneratedDir } from './repo-utils';
 import { CodeValidator } from './code-validator';
+import { isSafeSpecFileName } from './safe-names';
 
 // Path to generated tests in pw-ai-agents/tests/ui/generated (canonical repo-resolved path)
 const GENERATED_TESTS_DIR = resolvePwAiAgentsGeneratedDir(__dirname);
@@ -103,11 +104,7 @@ export class FileManager {
         errors: validation.errors,
       });
       
-      // Use fallback if validation fails
-      logger.info('🔄 Using fallback Playwright test...');
-      code = CodeValidator.generateFallbackTest(testSteps, url);
-      logger.success('✓ Generated fallback test');
-      logger.debug(`[STAGE 2B - FALLBACK CODE] Length: ${code.length} chars`);
+      throw new Error(`Cannot save invalid Playwright test: ${validation.errors.join('; ')}`);
     } else if (validation.normalized) {
       // Use normalized version if available
       code = validation.normalized;
@@ -388,6 +385,7 @@ export class FileManager {
    * Get specific test file
    */
   static getTestFile(fileName: string): FileVersion | null {
+    if (!isSafeSpecFileName(fileName)) return null;
     const filePath = path.join(SCRIPTS_DIR, fileName);
 
     if (!fs.existsSync(filePath)) {

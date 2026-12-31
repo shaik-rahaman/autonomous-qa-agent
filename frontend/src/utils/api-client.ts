@@ -13,6 +13,9 @@ const API_BASE_URL = import.meta.env.DEV
   ? '/api'
   : import.meta.env.VITE_API_BASE_URL || '/api';
 
+// The execute calls respond when the run has finished, including healing and its retry
+const EXECUTION_TIMEOUT_MS = 15 * 60 * 1000;
+
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
   // Default timeout 60s for potentially long-running LLM + MCP operations
@@ -75,11 +78,20 @@ export const apiService = {
    */
   async executeTest(request: ExecuteTestRequest): Promise<ExecuteTestResponse> {
     try {
-      const response = await apiClient.post<ExecuteTestResponse>('/execute', request);
+      const response = await apiClient.post<ExecuteTestResponse>('/execute', request, {
+        timeout: EXECUTION_TIMEOUT_MS,
+      });
       return response.data;
     } catch (error) {
       throw handleError(error as AxiosError);
     }
+  },
+
+  /**
+   * Execute a pasted script
+   */
+  async executeScript<T>(request: { script: string; url: string }): Promise<T> {
+    return apiService.post<T>('/scripts/execute', request, EXECUTION_TIMEOUT_MS);
   },
 
   /**
@@ -124,10 +136,10 @@ export const apiService = {
   /**
    * Generic POST method for any endpoint
    */
-  async post<T>(path: string, data: unknown): Promise<T> {
+  async post<T>(path: string, data: unknown, timeout = 120000): Promise<T> {
     try {
       const response = await apiClient.post<T>(path, data, {
-        timeout: 120000, // Extended timeout for long-running operations
+        timeout,
       });
       return response.data;
     } catch (error) {

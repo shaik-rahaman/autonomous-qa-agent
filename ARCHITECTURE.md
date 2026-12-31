@@ -46,7 +46,9 @@ flowchart TB
 
 1. **Fetch:** `POST /api/jira/fetch-issue` reads one issue and converts it to numbered steps.
 2. **Generate:** `POST /api/generate-test` creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
-3. **Execute:** `POST /api/execute` runs one spec and responds when it has finished. If a locator fails, it asks the healing code for a new selector, writes a `temp-healed-*` copy and retries once.
+3. **Execute:** `POST /api/execute` runs one spec and responds when it has finished. If a locator fails, healing looks at the page the test failed on, suggests a new selector, writes a `temp-healed-*` copy and retries once.
+
+Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 50 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
 
 `runWithLangChain` is a fixed sequence. It uses LangChain tool wrappers, but no model decides the order of steps. `MCPClient` does not connect to an MCP server; `MCP_SERVER_URL` is stored but unused.
 
@@ -69,8 +71,6 @@ flowchart TB
 | Tests | Playwright Test in `pw-ai-agents/`, Jest in `backend/` |
 | External | Jira Cloud REST v3, Groq API |
 
-`uuid` is imported by `backend/src/services/script-executor.ts` but is not declared in `backend/package.json`.
-
 ## Jira configuration
 
 Checked read-only against the configured Jira site on 2027-01-01.
@@ -84,16 +84,14 @@ Checked read-only against the configured Jira site on 2027-01-01.
 | Expected result | A paragraph in the **description** starting `Expected Result:` |
 | Acceptance criteria | No such field exists |
 
-- The code treats `customfield_10000` as acceptance criteria. On this site that field is Jira's **Development** field.
+- `JIRA_ACCEPTANCE_CRITERIA_FIELD` can name an acceptance criteria field by ID, for example `customfield_12345`. When set and filled in, it is used before the description.
 - No Xray, Zephyr or other test-step field exists.
 - Issues GEN-28, GEN-29 and GEN-30 contain structured steps. GEN-1 to GEN-25 are one-sentence user stories.
 - There is no "Test" issue type, so nothing marks which issues are test cases.
 
 ### Step extraction
 
-`JiraClient` reads only the first level of the description, so list items are dropped. For GEN-28, Jira holds five steps. The current code returns two lines: the introduction, and the expected result.
-
-The parser itself already supports numbered lists. The fix belongs in the client's text conversion, and should keep the output for plain paragraphs unchanged.
+`jira/adf.ts` converts the description to text and keeps every list item on its own line. `JiraParser` then turns it into numbered steps and adds the expected result as the last one. For GEN-28 this gives the five steps and the expected result.
 
 ### Project, Application and Module
 
@@ -115,23 +113,24 @@ Application is set through configuration and never hardcoded:
 
 | Area | Limitation |
 |---|---|
-| Jira | `searchIssues` calls `/rest/api/3/search`, which returns 410. Errors are reported as an empty result |
-| Jira | Steps in lists are lost, as described above |
-| Healing | `npm run dev` loads the committed `self-healing/index.js`; a build uses `index.ts`. The two behave differently |
-| Healing | The built version needs `HEALING_ENABLED=true` for full healing. The dev version ignores the setting |
-| Healing | The Jira screen does not send the target URL, so healing cannot open the page |
-| Healing | If a page cannot be read, `MCPClient` returns built-in sample elements, in both generation and healing |
-| Healing | It inspects the start page, not the page where the test failed |
+| Healing | An assertion failure can also be healed, which can hide a real defect. Planned for Phase 5 |
+| Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Healing | Healed scripts are temporary copies; the original is not updated |
-| Execution | A missing spec file falls back to the newest temporary script |
-| Execution | File names come from step keywords, so different tests can overwrite each other |
-| Execution | All runs share one report path, and the command line disables the HTML reporter |
-| Execution | The UI request times out after 60 seconds |
+| Execution | The UI waits up to 15 minutes on one request for a run. Background runs are planned for Phase 4 |
 | Storage | Results are held in memory, with a partial copy in `/tmp` |
+| Generation | If the page cannot be read, code is generated without page elements, so selectors may be wrong |
 | Generation | URLs and credentials are written into generated specs |
 | Access | There is no authentication. The service is suitable only for a trusted local machine |
 
-Test baseline: all three packages type-check. The configured Jest suite passes 103 of 106 tests. There is no CI workflow.
+### Tests
+
+| Command in `backend/` | Covers |
+|---|---|
+| `npm run test:unit` | Unit tests; no network, LLM or browser |
+| `RUN_BROWSER_TESTS=true npm run test:unit` | Also runs and heals real specs in Chromium against a local page |
+| `RUN_LIVE_TESTS=true npm run test:unit` | Also calls the real LLM and a public website. LLM output varies, so these can fail intermittently |
+
+CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and builds the frontend.
 
 ## Target architecture
 

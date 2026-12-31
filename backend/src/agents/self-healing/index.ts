@@ -8,6 +8,8 @@
 // when healing is disabled. Import lazily only when re-enabling healing.
 import { FailureAnalyzer } from './failure-analyzer';
 import { failureStore } from './failure-store';
+import { isHealingEnabled } from '../../config/healing';
+import { DOMResponse } from '../../types';
 
 // Type definitions for other modules
 export interface TestFailure {
@@ -38,6 +40,7 @@ export interface HealFailureInput {
   error: any;           // Error message or structured error object
   selector: string;     // Failed selector/locator
   url: string;          // Target URL
+  failurePage?: DOMResponse | null; // Page the test failed on
 }
 
 export interface HealFailureOutput {
@@ -51,8 +54,7 @@ export interface HealFailureOutput {
  * Uses MCP + LLM for intelligent discovery, falls back to heuristics
  */
 export async function healFailure(input: HealFailureInput): Promise<HealFailureOutput> {
-  // PHASE 1: Healing disabled. We still analyze and store diagnostics.
-  // Do NOT perform any healing or LLM calls here.
+  // Diagnostics are stored even when healing is switched off.
   try {
     const analyzer = new FailureAnalyzer();
     const analysis = analyzer.analyze(input.error, input.selector);
@@ -69,8 +71,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
       url: input.url,
     });
 
-    // If healing is explicitly enabled, attempt lazy-loaded healing
-    if (process.env.HEALING_ENABLED === 'true') {
+    // Healing modules are loaded only when needed
+    if (isHealingEnabled()) {
       try {
         // Delegate to the enhanced healing pipeline which returns telemetry and richer diagnostics
         try {
@@ -81,6 +83,7 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
               error: input.error,
               selector: analysis.failedSelector || input.selector,
               url: input.url,
+              failurePage: input.failurePage,
             } as any);
 
             // Persist decision into failureStore

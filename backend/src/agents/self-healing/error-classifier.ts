@@ -4,6 +4,8 @@
  * No LLM required - uses pattern matching and error message analysis
  */
 
+import { withoutCodeFrame } from './error-parser';
+
 export type ErrorType = 
   | 'strict_mode_violation'
   | 'element_not_found'
@@ -66,6 +68,7 @@ export class ErrorClassifier {
     } else {
       message = String(errorMessage || '');
     }
+    message = withoutCodeFrame(message);
     const normalized = message.toLowerCase();
     
     console.log(`[ERROR-CLASSIFIER] Classifying: ${String(message).substring(0, 100)}`);
@@ -128,7 +131,7 @@ export class ErrorClassifier {
         severity: 'high',
         isHealable: true,
         errorMessage,
-        extractedSelector: failedSelector || this.extractSelector(errorMessage),
+        extractedSelector: failedSelector || this.extractSelector(message),
       };
     }
 
@@ -142,8 +145,8 @@ export class ErrorClassifier {
         severity: 'high',
         isHealable: true,
         errorMessage,
-        extractedSelector: failedSelector || this.extractSelector(errorMessage),
-        candidates: this.extractStrictModeCandidates(errorMessage),
+        extractedSelector: failedSelector || this.extractSelector(message),
+        candidates: this.extractStrictModeCandidates(message),
       };
     }
     
@@ -156,7 +159,7 @@ export class ErrorClassifier {
         severity: 'high',
         isHealable: true,
         errorMessage,
-        extractedSelector: failedSelector || this.extractSelector(errorMessage),
+        extractedSelector: failedSelector || this.extractSelector(message),
       };
     }
     
@@ -169,7 +172,7 @@ export class ErrorClassifier {
         severity: 'medium',
         isHealable: true,
         errorMessage,
-        extractedSelector: failedSelector || this.extractSelector(errorMessage),
+        extractedSelector: failedSelector || this.extractSelector(message),
       };
     }
 
@@ -182,7 +185,7 @@ export class ErrorClassifier {
         severity: 'medium',
         isHealable: true,
         errorMessage,
-        extractedSelector: failedSelector || this.extractSelector(errorMessage),
+        extractedSelector: failedSelector || this.extractSelector(message),
       };
     }
     

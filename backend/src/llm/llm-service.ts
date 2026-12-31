@@ -5,6 +5,7 @@
 import { logger } from '../utils/logger';
 import { LLMResponse, ToolCall, DOMResponse } from '../types';
 import Groq from 'groq-sdk';
+import { DEFAULT_LLM_MODEL } from '../config/llm';
 import { postProcessGeneratedCode, validateGeneratedCode } from './code-post-processor';
 
 const client = new Groq({
@@ -229,7 +230,7 @@ INSTRUCTIONS:
 5. Include the extracted credentials in the code`;
 
       const response = await client.chat.completions.create({
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: [
           {
             role: 'system',
@@ -339,7 +340,7 @@ ${domElementsContext}
 GENERATE PLAYWRIGHT TEST CODE NOW (PURE CODE ONLY, NO MARKDOWN, NO EXPLANATIONS):`;
 
       const response = await client.chat.completions.create({
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: [
           {
             role: 'system',
@@ -402,7 +403,7 @@ GENERATE PLAYWRIGHT TEST CODE NOW (PURE CODE ONLY, NO MARKDOWN, NO EXPLANATIONS)
       }));
 
       const response = await client.chat.completions.create({
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: groqMessages,
         temperature: 0.7,
         max_tokens: 2048,
@@ -484,7 +485,7 @@ Requirements:
 Format the response as a complete, runnable Playwright test file starting with imports.`;
 
       const response = await client.chat.completions.create({
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: [
           {
             role: 'system',
@@ -778,7 +779,7 @@ ${stepCode}
 
     try {
       const response = await client.chat.completions.create({
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: [
           {
             role: 'system',

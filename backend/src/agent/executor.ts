@@ -117,10 +117,7 @@ export class AgentExecutor {
           errors: validation.errors,
         });
         
-        // Use fallback generator if validation fails
-        logger.info('🔄 Generating fallback valid Playwright test...');
-        code = CodeValidator.generateFallbackTest(this.testSteps, this.url);
-        logger.success('✓ Generated fallback test');
+        throw new Error(`Generated code is not a valid Playwright test: ${validation.errors.join('; ')}`);
       } else if (validation.normalized) {
         code = validation.normalized;
         logger.success('✓ Code validation passed, using normalized version');

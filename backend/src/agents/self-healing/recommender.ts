@@ -1,6 +1,9 @@
 import Groq from 'groq-sdk';
+import { DEFAULT_LLM_MODEL } from '../../config/llm';
 import * as path from 'path';
 import * as fs from 'fs';
+import { MCPClient } from '../../mcp/client';
+import { DOMResponse } from '../../types';
 import { ErrorClassifier } from './error-classifier';
 import {
   extractFailedLocator,
@@ -38,38 +41,6 @@ export async function validateHealingDependencies() {
   }
 }
 
-// Lazy-load MCP client to avoid brittle relative require paths in compiled output
-let _mcpClient: any = null;
-async function getMCPClient(): Promise<any> {
-  if (_mcpClient) return _mcpClient;
-  const candidates = [
-    '../../mcp/client',
-    '../mcp/client',
-    path.resolve(process.cwd(), 'backend', 'src', 'mcp', 'client'),
-    path.resolve(process.cwd(), 'pw-ai-agents', 'src', 'mcp', 'client'),
-    path.resolve(process.cwd(), 'backend', 'dist', 'mcp', 'client'),
-  ];
-  for (const p of candidates) {
-    try {
-      const mod = await import(p);
-      if (mod.mcpClient) { _mcpClient = mod.mcpClient; return _mcpClient; }
-      if (mod.MCPClient) { _mcpClient = new mod.MCPClient(process.env.MCP_SERVER_URL); return _mcpClient; }
-    } catch (err) {
-      try {
-        // Try require as fallback
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const req = require(p);
-        if (req.mcpClient) { _mcpClient = req.mcpClient; return _mcpClient; }
-        if (req.MCPClient) { _mcpClient = new req.MCPClient(process.env.MCP_SERVER_URL); return _mcpClient; }
-      } catch (e) {
-        // continue
-      }
-    }
-  }
-  // Return null if MCP cannot be loaded - callers should fallback to heuristics
-  return null;
-}
-
 // Lazily instantiate Groq client only when needed. If GROQ_API_KEY is not set, LLM calls will be skipped.
 let groqClient: any = null;
 function getGroqClient() {
@@ -78,6 +49,8 @@ function getGroqClient() {
   groqClient = new Groq({ apiKey: process.env.GROQ_API_KEY });
   return groqClient;
 }
+
+const DOM_READ_TIMEOUT_MS = 30000;
 
 export interface FailureAnalysis {
   type: 'locator_issue' | 'timeout_issue' | 'navigation_issue' | 'unknown';
@@ -132,10 +105,12 @@ export class FixRecommender {
   /**
    * Main entry - try MCP+LLM then heuristics. Normalizes error inputs.
    */
-  async suggestAlternativeSelector(error: any, originalSelector?: string, url?: string, step?: string): Promise<LocatorFix> {
+  async suggestAlternativeSelector(error: any, originalSelector?: string, url?: string, step?: string, failurePage?: DOMResponse | null): Promise<LocatorFix> {
     await validateHealingDependencies();
 
-    const message = typeof error === 'string' ? error : (error?.message || JSON.stringify(error));
+    // Execution results carry the Playwright output in these fields
+    const output = [error?.stderr, error?.stdout, ...(Array.isArray(error?.errors) ? error.errors : [])].filter(Boolean).join('\n');
+    const message = typeof error === 'string' ? error : (error?.message || output || JSON.stringify(error));
     this.updateDiagnostics('playgroundError', message);
     this.updateDiagnostics('timestamp', new Date().toISOString());
 
@@ -229,21 +204,10 @@ export class FixRecommender {
     }
 
     // Try MCP+LLM if URL available and MCP client can be loaded
-    if (url) {
+    if (url || failurePage) {
       try {
         console.log('🧠 Attempting MCP+LLM selector discovery...');
-        let mcp: any = null;
-        try {
-          mcp = await getMCPClient();
-        } catch (mcpErr) {
-          console.warn('⚠️ MCP unavailable (import failed):', mcpErr);
-          mcp = null;
-        }
-        if (!mcp) {
-          console.warn('⚠️ MCP client not available; skipping MCP+LLM and falling back to heuristics');
-          throw new Error('MCP unavailable');
-        }
-        const llmFix = await this.suggestViaLLMWithDOM(message, extractedLocator || originalSelector, url, step || 'unknown', operationType);
+        const llmFix = await this.suggestViaLLMWithDOM(message, extractedLocator || originalSelector, url || '', step || 'unknown', operationType, failurePage);
         console.log('SUGGEST_ALT: suggestViaLLMWithDOM returned', { fixed: llmFix && llmFix.fixed, selector: llmFix && llmFix.newSelector });
         if (llmFix && llmFix.fixed) {
           console.log(`[RECOMMENDER] SELECTED (LLM): ${llmFix.newSelector}`);
@@ -303,7 +267,7 @@ export class FixRecommender {
   }
 
   /** Use MCP + LLM to analyze DOM and propose selector */
-  private async suggestViaLLMWithDOM(error: string, originalSelector: string | undefined, url: string, step: string, operationType: string): Promise<LocatorFix> {
+  private async suggestViaLLMWithDOM(error: string, originalSelector: string | undefined, url: string, step: string, operationType: string, failurePage?: DOMResponse | null): Promise<LocatorFix> {
     console.log('SUGGEST_VIA_LLM_ENTRY:', { originalSelector, url, step, operationType });
     try {
       // PHASE 2B OPTIMIZATION: Check DOM cache first (60-second TTL)
@@ -312,72 +276,20 @@ export class FixRecommender {
       const cached = FixRecommender.domCache.get(cacheKey);
       
       let domResponse: any;
-      if (cached && (now - cached.timestamp) < FixRecommender.DOM_CACHE_TTL) {
+      if (failurePage) {
+        domResponse = failurePage;
+        console.log(`[RECOMMENDER] Using the page the test failed on: ${failurePage.url}`);
+      } else if (cached && (now - cached.timestamp) < FixRecommender.DOM_CACHE_TTL) {
         domResponse = cached.response;
         console.log(`[PHASE-2B-OPT] 🚀 Using cached DOM response (age: ${now - cached.timestamp}ms)`);
       } else {
-        // PHASE 2B OPTIMIZATION: Parallelize open_url and get_dom_json with 2-second timeout
-        const mcp = await getMCPClient();
-        
-        const mcpTimeout = 15000; // 15-second timeout for MCP calls (increased to avoid premature disconnects)
-        const mcpStart = Date.now();
-        try { console.log('MCP_START_TIME', new Date(mcpStart).toISOString()); } catch (e) {}
-        
-        // Parallel execution of open_url and get_dom_json
-        const results = await Promise.allSettled([
-          this.executeWithTimeout(async () => {
-            if (typeof mcp.executeTool === 'function') await mcp.executeTool('open_url', { url });
-            else if (typeof mcp.openUrl === 'function') await mcp.openUrl(url);
-          }, mcpTimeout, 'open_url'),
-          this.executeWithTimeout(async () => {
-            if (typeof mcp.executeTool === 'function') domResponse = await mcp.executeTool('get_dom_json', { url });
-            else domResponse = await mcp.getDomJson(url);
-            return domResponse;
-          }, mcpTimeout, 'get_dom_json'),
-        ]);
-
-        // Handle parallel results
-        const openResult = results[0];
-        const domResult = results[1];
-
-        const mcpEnd = Date.now();
-        try { console.log('MCP_END_TIME', new Date(mcpEnd).toISOString()); } catch (e) {}
-        try { console.log('MCP_DURATION_MS', mcpEnd - mcpStart); } catch (e) {}
-
-        // Determine phase of any timeout/failure
-        const openStatus = openResult.status;
-        const domStatus = domResult.status;
-        const openReason = openResult.status === 'rejected' ? String(openResult.reason || '') : '';
-        const domReason = domResult.status === 'rejected' ? String(domResult.reason || '') : '';
-        let mcpPhase = 'unknown';
-        if (openStatus === 'rejected' && domStatus === 'rejected') {
-          if (/could not launch|failed to launch|browser/i.test(openReason + domReason)) mcpPhase = 'before_browser_launch';
-          else if (/timeout/i.test(openReason) && /timeout/i.test(domReason)) mcpPhase = 'navigation_and_dom';
-          else mcpPhase = 'both_failed';
-        } else if (openStatus === 'rejected') {
-          mcpPhase = 'navigation';
-        } else if (domStatus === 'rejected') {
-          mcpPhase = 'dom_extraction';
-        } else {
-          mcpPhase = 'success';
+        // A separate browser per attempt, so attempts cannot read each other's page
+        const mcp = new MCPClient();
+        try {
+          domResponse = await this.executeWithTimeout(() => mcp.getDomJson(url), DOM_READ_TIMEOUT_MS, 'get_dom_json');
+        } finally {
+          await mcp.close();
         }
-
-        try { console.log('MCP_PHASE', mcpPhase); } catch (e) {}
-        try { console.log('MCP_OPEN_RESULT', openStatus); } catch (e) {}
-        try { console.log('MCP_OPEN_REASON', openReason.substring(0, 1000)); } catch (e) {}
-        try { console.log('MCP_DOM_RESULT', domStatus); } catch (e) {}
-        try { console.log('MCP_DOM_REASON', domReason.substring(0, 1000)); } catch (e) {}
-
-        if (openResult.status === 'rejected') {
-          console.warn('[PHASE-2B-OPT] ⏱️ MCP open_url timeout/failed (continuing)');
-        }
-
-        if (domResult.status === 'rejected') {
-          console.warn('[PHASE-2B-OPT] ⏱️ MCP get_dom_json timeout/failed');
-          throw new Error('DOM fetch failed: ' + domResult.reason);
-        }
-
-        domResponse = domResult.value;
 
         // Cache the DOM response
         FixRecommender.domCache.set(cacheKey, { response: domResponse, timestamp: now });
@@ -718,7 +630,7 @@ export class FixRecommender {
       }
 
       const requestPayload = {
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: [ { role: 'system', content: systemPrompt }, { role: 'user', content: userMessage } ],
         temperature: 0.0,
         max_tokens: 150,

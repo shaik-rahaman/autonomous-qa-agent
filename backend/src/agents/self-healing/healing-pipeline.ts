@@ -4,6 +4,7 @@
  */
 
 import { FixRecommender } from './recommender';
+import { DOMResponse } from '../../types';
 import { 
   isAssertionFailure, 
   findAlternativeAssertion, 
@@ -25,6 +26,7 @@ export interface HealFailureInput {
   error: string;
   selector: string;
   url: string;
+  failurePage?: DOMResponse | null;
 }
 
 export interface HealFailureOutput {
@@ -139,7 +141,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
       input.error,
       input.selector,
       input.url,
-      input.step
+      input.step,
+      input.failurePage
     );
     fixed = fix.fixed;
     healedLocator = fix.newSelector;
@@ -162,7 +165,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
       input.error,
       input.selector,
       input.url,
-      input.step
+      input.step,
+      input.failurePage
     );
     fixed = fix.fixed;
     healedLocator = fix.newSelector;
@@ -185,7 +189,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
       input.error,
       input.selector,
       input.url,
-      input.step
+      input.step,
+      input.failurePage
     );
     fixed = fix.fixed;
     healedLocator = fix.newSelector;
@@ -207,7 +212,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
         input.error,
         input.selector,
         input.url,
-        input.step
+        input.step,
+        input.failurePage
       );
       fixed = fix.fixed;
       healedLocator = fix.newSelector;
@@ -224,7 +230,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
       input.error,
       input.selector,
       input.url,
-      input.step
+      input.step,
+      input.failurePage
     );
     fixed = fix.fixed;
     healedLocator = fix.newSelector;
@@ -240,7 +247,8 @@ export async function healFailure(input: HealFailureInput): Promise<HealFailureO
       input.error,
       input.selector,
       input.url,
-      input.step
+      input.step,
+      input.failurePage
     );
     fixed = fix.fixed;
     healedLocator = fix.newSelector;

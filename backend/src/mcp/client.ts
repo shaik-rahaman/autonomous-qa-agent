@@ -38,6 +38,7 @@ export class MCPClient {
 
     try {
       await this.initBrowser();
+      await this.page?.close();
       this.page = await this.browser!.newPage();
       await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
@@ -62,10 +63,8 @@ export class MCPClient {
     logger.info('MCP_ENTERED');
 
     try {
-      // Open URL if not already open
-      if (!this.page) {
-        await this.openUrl(url);
-      }
+      // Always load the requested URL; an already open page may be a different one
+      await this.openUrl(url);
 
       const title = await this.page!.title();
 
@@ -223,9 +222,7 @@ export class MCPClient {
       };
     } catch (error) {
       logger.error('✗ MCP: Failed to get DOM', error);
-      // Fallback to mock if real Playwright fails
-      logger.info('MCP: Falling back to mock DOM data');
-      return this.getMockDomResponse(url);
+      throw error;
     }
   }
 
@@ -289,98 +286,6 @@ export class MCPClient {
     }
 
     return 'generic';
-  }
-
-  /**
-   * Fallback mock DOM response if real Playwright fails
-   */
-  private getMockDomResponse(url: string): DOMResponse {
-    logger.debug('MCP: Using mock DOM fallback for:', url);
-
-    const domElements: DOMElement[] = [];
-    let pageType = 'generic';
-
-    // Common patterns for login/authentication pages
-    if (url.includes('login') || url.includes('auth') || url.includes('signin')) {
-      pageType = 'login';
-      domElements.push(
-        {
-          role: 'textbox',
-          name: 'Username',
-          selector: 'input[name="USERNAME"]',
-          placeholder: 'Enter your username',
-          type: 'text',
-        },
-        {
-          role: 'textbox',
-          name: 'Password',
-          selector: 'input[name="PASSWORD"]',
-          type: 'password',
-          placeholder: 'Enter your password',
-        },
-        {
-          role: 'button',
-          name: 'Login',
-          selector: 'button[type="submit"]',
-        },
-        {
-          role: 'checkbox',
-          name: 'Remember Me',
-          selector: 'input[type="checkbox"][name="remember"]',
-        },
-        {
-          role: 'link',
-          name: 'Forgot Password',
-          selector: 'a[href="/forgot-password"]',
-        }
-      );
-    }
-    // E-commerce/shopping pages
-    else if (url.includes('shop') || url.includes('store') || url.includes('cart') || url.includes('product')) {
-      pageType = 'ecommerce';
-      domElements.push(
-        {
-          role: 'searchbox',
-          name: 'Product Search',
-          selector: 'input[placeholder*="Search"]',
-          placeholder: 'Search products...',
-          type: 'text',
-        },
-        {
-          role: 'button',
-          name: 'Add to Cart',
-          selector: 'button.add-to-cart',
-        },
-        {
-          role: 'button',
-          name: 'Checkout',
-          selector: 'button.checkout-btn',
-        }
-      );
-    }
-    // Default/generic pages
-    else {
-      pageType = 'generic';
-      domElements.push(
-        {
-          role: 'link',
-          name: 'Links',
-          selector: 'a[href]',
-        },
-        {
-          role: 'button',
-          name: 'Button',
-          selector: 'button',
-        }
-      );
-    }
-
-    return {
-      elements: domElements,
-      url,
-      pageType,
-      timestamp: new Date().toISOString(),
-    };
   }
 
   /**

@@ -7,6 +7,8 @@
 import { logger } from '../utils/logger';
 import { JiraIssue, TransformedTestSteps, JiraIssueWithSteps } from '../types';
 import { JiraParser } from './jira.parser';
+import { adfToText } from './adf';
+import { getAcceptanceCriteriaField } from './jira.client';
 import { LLMService } from '../llm/llm-service';
 
 export class JiraMapper {
@@ -95,10 +97,11 @@ export class JiraMapper {
    * 3. Summary (fallback)
    */
   private static extractRawContent(issue: JiraIssue): string {
-    // Try acceptance criteria first (custom field)
-    if (issue.fields?.customfield_10000) {
-      const criteria = issue.fields.customfield_10000;
-      if (typeof criteria === 'string' && criteria.trim()) {
+    // Try acceptance criteria first, if this Jira site has a field for it
+    const criteriaField = getAcceptanceCriteriaField();
+    if (criteriaField) {
+      const criteria = adfToText(issue.fields?.[criteriaField]);
+      if (criteria.trim()) {
         logger.debug(`   ✓ Using acceptance criteria from custom field`);
         return criteria;
       }

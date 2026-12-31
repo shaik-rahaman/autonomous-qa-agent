@@ -13,6 +13,7 @@ import { CodeValidator } from '../utils/code-validator';
 import validatePlaywrightEnvironment, { PLAYWRIGHT_ENVIRONMENT_ERROR, PLAYWRIGHT_NOT_INSTALLED } from './PlaywrightEnvironmentValidator';
 import { chromium, Browser, Page } from 'playwright';
 import { scriptExecutor } from '../services/script-executor';
+import { createRunArtifacts, getRunArtifacts } from './run-artifacts';
 
 const execAsync = promisify(exec);
 
@@ -144,7 +145,8 @@ function executeWithEarlyExit(
       logger.info(`[PHASE-2A] Process exited with code ${code} (failure detected: ${failureDetected})`);
       try { logger.info('EXECUTE_TEST_EXIT_EVENT', { exitCode: code, failureDetected }); } catch(e){}
       try { logger.info('EXECUTE_TEST_BEFORE_RESOLVE', { exitCode: code, failureDetected }); } catch(e){}
-      resolve({ stdout, stderr, exitCode: code || 0 });
+      // code is null when the process was killed by a signal
+      resolve({ stdout, stderr, exitCode: code ?? 1 });
       try { logger.info('EXECUTE_TEST_AFTER_RESOLVE', { exitCode: code, failureDetected }); } catch(e){}
     });
 
@@ -361,37 +363,8 @@ export class ExecutorService {
       try {
         testPath = scriptExecutor.resolveGeneratedTestPath(testFile);
       } catch (e) {
-        logger.warn(`Test file not found via scriptExecutor for ${testFile}: ${String(e)}`);
-        // Legacy fallback: scan directory for recent temp files
-        try {
-          const allFiles = fs.existsSync(this.testFilesPath) ? fs.readdirSync(this.testFilesPath).filter(f => f.endsWith('.spec.ts')) : [];
-          if (allFiles.length > 0) {
-            const tempFiles = allFiles.filter(f => f.startsWith('temp-'));
-            const candidates = tempFiles.length > 0 ? tempFiles : allFiles;
-            let newest: string | null = null;
-            let newestMtime = 0;
-            for (const c of candidates) {
-              try {
-                const s = fs.statSync(join(this.testFilesPath, c));
-                const m = s.mtime.getTime();
-                if (m > newestMtime) {
-                  newestMtime = m;
-                  newest = c;
-                }
-              } catch (e) {}
-            }
-            if (newest) {
-              testPath = join(this.testFilesPath, newest);
-              logger.info(`Fallback selected test file: ${testPath}`);
-            } else {
-              throw new Error(`No candidate test files found in ${this.testFilesPath}`);
-            }
-          } else {
-            throw new Error(`No test files found in ${this.testFilesPath}`);
-          }
-        } catch (fallbackErr) {
-          throw new Error(`Test file not found: ${testFile}`);
-        }
+        // Never substitute another file: its result would be reported as this test's result
+        throw new Error(`Test file not found: ${testFile}`);
       }
       // Record actual filename chosen on disk (may differ from requested name)
       const actualTestFileName = path.basename(testPath);
@@ -506,6 +479,17 @@ export class ExecutorService {
         // Controlled by PLAYWRIGHT_HTML_OPEN (always|never|on-failure). Set to
         // 'never' to ensure the CLI exits after report generation.
         childEnv.PLAYWRIGHT_HTML_OPEN = 'never';
+
+        const artifacts = createRunArtifacts(executionId);
+        childEnv.PLAYWRIGHT_HTML_OUTPUT_DIR = artifacts.reportDir;
+        childEnv.PLAYWRIGHT_JSON_OUTPUT_FILE = artifacts.jsonFile;
+        childEnv.QA_FAILURE_PAGE_FILE = artifacts.failurePageFile;
+        const runArgs = [
+          '--workers=1',
+          '--reporter=list,html,json',
+          `--output=${artifacts.resultsDir}`,
+          '--tsconfig=tsconfig.run.json',
+        ];
 
         // Ensure child process resolves modules from pw-ai-agents node_modules first
         try {
@@ -1016,33 +1000,33 @@ if (!unitPassed) {
           logger.info('🛠️ explicit pw-ai-agents CLI exists:', fs.existsSync(explicitCliNow));
           if (fs.existsSync(wrapperBin)) {
             commandBin = path.join(pwAiAgentsDir, 'node_modules', '.bin', 'playwright');
-            commandArgs = ['test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), '--workers=1', '--reporter=list'];
+            commandArgs = ['test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), ...runArgs];
             commandToRun = `${commandBin} ${commandArgs.join(' ')}`;
             logger.info('🛠️ Execution: Using pw-ai-agents local playwright wrapper binary');
           } else if (fs.existsSync(explicitCliNow)) {
             // Force using the pw-ai-agents CLI JS directly to guarantee correct module context
             commandBin = process.execPath;
-            commandArgs = [explicitCliNow, 'test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), '--workers=1', '--reporter=list'];
+            commandArgs = [explicitCliNow, 'test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), ...runArgs];
             commandToRun = `${commandBin} ${commandArgs.join(' ')}`;
             logger.info(`🛠️ Execution: Forcing pw-ai-agents CLI: ${explicitCliNow}`);
           } else if (chosenCli) {
             commandBin = process.execPath;
-            commandArgs = [chosenCli, 'test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), '--workers=1', '--reporter=list'];
+            commandArgs = [chosenCli, 'test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), ...runArgs];
             commandToRun = `${commandBin} ${commandArgs.join(' ')}`;
             logger.info(`🛠️ Execution: Will run Playwright via node + CLI: ${chosenCli}`);
           } else {
             commandBin = path.join(pwAiAgentsDir, 'node_modules', '.bin', 'playwright');
-            commandArgs = ['test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), '--workers=1', '--reporter=list'];
+            commandArgs = ['test', `${chosenTestFileToRun}`, ...(shouldForceHeaded ? ['--headed'] : []), ...runArgs];
             commandToRun = `${commandBin} ${commandArgs.join(' ')}`;
             logger.info('🛠️ Execution: Playwright CLI JS not found - falling back to ./node_modules/.bin/playwright');
           }
         } catch (e) {
           // fallback to chosenCli or generic wrapper
           if (chosenCli) {
-            commandToRun = `${process.execPath} "${chosenCli}" test "${chosenTestFileToRun}" ${shouldForceHeaded ? '--headed' : ''} --workers=1 --reporter=list`;
+            commandToRun = `${process.execPath} "${chosenCli}" test "${chosenTestFileToRun}" ${shouldForceHeaded ? '--headed' : ''} ${runArgs.map((arg) => `"${arg}"`).join(' ')}`;
             logger.info(`🛠️ Execution: Will run Playwright via node + CLI: ${chosenCli}`);
           } else {
-            commandToRun = `./node_modules/.bin/playwright test "${chosenTestFileToRun}" ${shouldForceHeaded ? '--headed' : ''} --workers=1 --reporter=list`;
+            commandToRun = `./node_modules/.bin/playwright test "${chosenTestFileToRun}" ${shouldForceHeaded ? '--headed' : ''} ${runArgs.map((arg) => `"${arg}"`).join(' ')}`;
             logger.info('🛠️ Execution: Playwright CLI JS not found - falling back to ./node_modules/.bin/playwright');
           }
         }
@@ -1092,7 +1076,7 @@ if (!unitPassed) {
 
         // Parse JSON from file produced by Playwright JSON reporter
         console.log('BEFORE_REPORT_PARSE_55555');
-        const jsonPath = join(pwAiAgentsDir, 'playwright-report', 'index.json');
+        const jsonPath = artifacts.jsonFile;
         if (fs.existsSync(jsonPath)) {
           try {
             const jsonOutput = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
@@ -1117,8 +1101,8 @@ if (!unitPassed) {
         (result as any).exitCode = exitCode;
         if (exitCode !== 0) {
           if (result.totalTests && result.totalTests > 0) {
-            // Tests executed and exit code non-zero => failing tests
-            result.status = result.failed === 0 ? 'passed' : 'failed';
+            // Tests executed and exit code non-zero => never a pass
+            result.status = 'failed';
           } else {
             // No tests executed and non-zero exit code => execution error
             result.errors.push('No tests were executed (0 total). Playwright likely printed usage or failed to run the spec.');
@@ -1189,7 +1173,7 @@ if (!unitPassed) {
         fs.writeFileSync(reportLogFile, `COMMAND_ERROR:\n${error.message}\n\nSTDOUT:\n${error.stdout || 'none'}\n\nSTDERR:\n${error.stderr || 'none'}`);
 
         // Try to parse JSON from playwright report directory even when command fails
-        const jsonPath = join(pwAiAgentsDir, 'playwright-report', 'index.json');
+        const jsonPath = getRunArtifacts(executionId)?.jsonFile || '';
         if (fs.existsSync(jsonPath)) {
           try {
             const jsonOutput = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
@@ -1316,7 +1300,7 @@ if (!unitPassed) {
                   spec.tests.forEach((test: any) => {
                     if (test.results && Array.isArray(test.results)) {
                       test.results.forEach((res: any) => {
-                        if (res.status === 'failed' && res.error) {
+                        if ((res.status === 'failed' || res.status === 'timedOut') && res.error) {
                           result.errors.push(`${spec.title}: ${res.error.message?.split('\n')[0] || res.error}`);
                         }
                       });
@@ -1493,7 +1477,7 @@ if (!unitPassed) {
           }
         } else {
           // Candidate looks safe-ish; final normalization
-          last = candidateRaw.split(/\r?\n/)[0].trim();
+          last = candidateRaw.split(/\r?\n/)[0].trim().replace(/^(['"`])(.*)\1$/, '$2');
         }
         // Additional final filter: must look like a selector
         if (last) {

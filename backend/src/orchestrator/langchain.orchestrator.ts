@@ -9,10 +9,12 @@ import { z } from "zod";
 import { logger } from "../utils/logger";
 import { executorService, ExecutionResult } from "../execution/executor-service";
 import { healFailure, HealFailureInput } from "../agents/self-healing";
-import { extractFailedLocator, isValidSelector } from "../agents/self-healing/error-parser";
+import { readFailurePage } from "../execution/run-artifacts";
+import { extractFailedLocator, isValidSelector, unescapeQuotes, withoutCodeFrame } from "../agents/self-healing/error-parser";
 import { fastPathHeal } from "../agents/self-healing/fast-path-healer";
 import { findSelectorFix, saveSelectorFix } from "../self-healing/selector-store";
 import { scriptExecutor } from "../services/script-executor";
+import { DEFAULT_LLM_MODEL } from "../config/llm";
 import path from "path";
 import fs from "fs";
 
@@ -111,9 +113,10 @@ function createOrchestrationTools(testFilesPath: string) {
         errorMessage: z.string().describe("The error message from the test failure"),
         failedSelector: z.string().describe("The selector that failed"),
         targetUrl: z.string().describe("The target URL"),
+        failurePage: z.any().optional().describe("Elements of the page the test failed on"),
         errorObject: z.any().optional().describe("Optional structured error object from Playwright"),
       }),
-      func: async (input: { testFile: string; errorMessage: string; failedSelector: string; targetUrl: string; errorObject?: any }) => {
+      func: async (input: { testFile: string; errorMessage: string; failedSelector: string; targetUrl: string; errorObject?: any; failurePage?: any }) => {
         try {
           logger.info(`🏥 [Tool] Healing test failure`);
 
@@ -122,6 +125,7 @@ function createOrchestrationTools(testFilesPath: string) {
             error: input.errorMessage,
             selector: input.failedSelector,
             url: input.targetUrl || "unknown",
+            failurePage: input.failurePage,
           };
           // If a structured error object was provided by the orchestrator, attach it to the input
           if ((input as any).errorObject) {
@@ -206,13 +210,24 @@ function createResult(
   };
 }
 
+/** The first URL the spec opens, used when the caller did not send one. */
+function readStartUrl(testFile: string): string | undefined {
+  try {
+    const code = fs.readFileSync(scriptExecutor.resolveGeneratedTestPath(testFile), "utf-8");
+    return code.match(/page\.goto\(\s*(["'`])(https?:\/\/[^"'`]+)\1/)?.[2];
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Uses LangChain agent with tools for intelligent orchestration
  */
 export async function runWithLangChain(
   input: LangChainOrchestrationInput
 ): Promise<LangChainOrchestrationResult> {
-  const { testFile, targetUrl = "unknown", projectRoot = "." } = input;
+  const { testFile } = input;
+  const targetUrl = input.targetUrl || readStartUrl(testFile) || "unknown";
 
   try {
     logger.section(`🤖 [LangChain] Starting orchestration with Agent for: ${testFile}`);
@@ -227,7 +242,7 @@ export async function runWithLangChain(
 
     // Initialize Groq LLM for orchestration decisions
     const llm = new ChatGroq({
-      modelName: "mixtral-8x7b-32768", // Free tier Groq model
+      modelName: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
       temperature: 0,
       apiKey: process.env.GROQ_API_KEY,
     });
@@ -304,7 +319,7 @@ Always follow this sequence:
       try {
         // TASK 3: Check for navigation timeout
         const isNavigationTimeout = /page\.goto.*timeout|waitForURL.*timeout|navigation.*timeout/i.test(
-          result.stderr + result.stdout
+          withoutCodeFrame(result.stderr + '\n' + result.stdout)
         );
         
         if (isNavigationTimeout) {
@@ -342,7 +357,7 @@ Always follow this sequence:
 
         const waitingForMatch = cleanedErrorText.match(/waiting for\s+locator\s*\(\s*(["'`])([^\)]+?)\1\s*\)/i);
         if (waitingForMatch && waitingForMatch[2]) {
-          const candidate = waitingForMatch[2].trim();
+          const candidate = unescapeQuotes(waitingForMatch[2].trim());
           if (isValidSelector(candidate)) {
             failedSelector = candidate;
             console.log(`ACTUAL_FAILED_SELECTOR=${failedSelector}`);
@@ -366,7 +381,7 @@ Always follow this sequence:
         if (!failedSelector) {
           const titleLocatorMatch = cleanedErrorText.match(/locator\s*\(\s*(["'`])([^\)]+?)\1\s*\)/i);
           if (titleLocatorMatch && titleLocatorMatch[2] && isValidSelector(titleLocatorMatch[2])) {
-            failedSelector = titleLocatorMatch[2].trim();
+            failedSelector = unescapeQuotes(titleLocatorMatch[2].trim());
             console.log(`ACTUAL_FAILED_SELECTOR=${failedSelector}`);
             console.log(`FAILED_SELECTOR_SOURCE=step_title_locator`);
             console.log(`[ORCHESTRATOR] ✓ PRIORITY 3 - step title locator: ${failedSelector}`);
@@ -449,11 +464,12 @@ Always follow this sequence:
       let mcpTime = 0;
       let llmTime = 0;
       let retryTime = 0;
+      const failurePage = readFailurePage(result.id);
       let fastPathCandidate: { selector: string; confidence: number } | null = null;
       try {
         const simpleSelectorPattern = /^(?:\[[^=]+=['"][^'"]+['"]\]|#[\w\-]+|\.[\w\-\.]+)$/;
         if (failedSelector && simpleSelectorPattern.test(failedSelector)) {
-          fastPathCandidate = await fastPathHeal(failedSelector, targetUrl || 'about:blank');
+          fastPathCandidate = await fastPathHeal(failedSelector, targetUrl, undefined, failurePage);
           if (fastPathCandidate) console.log(`[ORCHESTRATOR] FastPath candidate: ${fastPathCandidate.selector} (confidence=${fastPathCandidate.confidence})`);
           else console.log('[ORCHESTRATOR] FastPath: no candidate found');
         }
@@ -474,6 +490,7 @@ Always follow this sequence:
           errorMessage: errorMessage.substring(0, 500), // Limit error message
           failedSelector: failedSelector,
           targetUrl: targetUrl,
+          failurePage,
           errorObject: result, // Pass the full execution result object for deep extraction
         });
         const tMcpEnd = Date.now();

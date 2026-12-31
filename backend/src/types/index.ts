@@ -26,6 +26,8 @@ export interface DOMElement {
   selector: string;
   placeholder?: string;
   type?: string;
+  /** Raw attributes, present on elements recorded from a failed test's page */
+  attributes?: Record<string, string>;
 }
 
 export interface DOMResponse {
@@ -75,7 +77,6 @@ export interface JiraIssue {
   summary: string;
   description?: string;
   fields?: {
-    customfield_10000?: string; // Acceptance Criteria (custom field ID may vary)
     labels?: string[];
     priority?: { name: string };
     [key: string]: unknown;

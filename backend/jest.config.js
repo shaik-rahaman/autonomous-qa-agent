@@ -1,24 +1,24 @@
-// Mock chalk to avoid ESM import issues in tests
+// Off by default because they need more than this repository:
+//   RUN_BROWSER_TESTS=true  real Chromium against a local page
+//   RUN_LIVE_TESTS=true     real LLM (GROQ_API_KEY) and public websites
+const browser = process.env.RUN_BROWSER_TESTS === 'true';
+const live = process.env.RUN_LIVE_TESTS === 'true';
+
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  roots: ['<rootDir>/src/agents/self-healing/__tests__'],
-  transform: {
-    '^.+\\.(ts|tsx)$': 'ts-jest',
-  },
+  roots: ['<rootDir>/src'],
   moduleFileExtensions: ['ts', 'js', 'json', 'node'],
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    ...(browser ? [] : ['\\.browser\\.test\\.ts$']),
+    ...(live ? [] : ['healing-integration\\.test\\.ts$', 'orangehrm-selector-generation\\.test\\.ts$']),
+  ],
   moduleNameMapper: {
+    // ESM-only package
     '^chalk$': '<rootDir>/__mocks__/chalk.js',
-    '^../utils/logger$': '<rootDir>/src/utils/__mocks__/logger.ts',
-    '^../../utils/logger$': '<rootDir>/src/utils/__mocks__/logger.ts',
+    // Unit tests must never call the LLM
+    ...(live ? {} : { '^groq-sdk$': '<rootDir>/__mocks__/groq-sdk.js' }),
   },
-};
-module.exports = {
-  preset: 'ts-jest',
-  testEnvironment: 'node',
-  roots: ['<rootDir>/src/agents/self-healing/__tests__'],
-  transform: {
-    '^.+\\.(ts|tsx)$': 'ts-jest',
-  },
-  moduleFileExtensions: ['ts', 'js', 'json', 'node'],
+  setupFiles: ['<rootDir>/jest.setup.js'],
 };

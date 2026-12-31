@@ -14,6 +14,7 @@ export interface GenerateTestResponse {
 
 export interface ExecuteTestRequest {
   fileName: string;
+  url?: string;
 }
 
 export interface HealedStep {
