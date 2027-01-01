@@ -66,6 +66,12 @@ it('counts healed tests by their review, and runs again only what failed or was 
     outcomes: { passed: 1, failed: 1, cancelled: 1, 'passed-awaiting-review': 1, 'passed-rejected': 1 },
     unfinished: 2,
   });
+
+  // A healed pass is two runs for Playwright
+  items[0].original = { runId: 'a', status: 'passed' };
+  items[3].original = { runId: 'b', status: 'failed' };
+  items[3].healed = { runId: 'c', status: 'passed', originalSelector: '#a', newSelector: '#b' };
+  expect(summarize(items).raw).toEqual({ passed: 2, failed: 1 });
 });
 
 it('never selects an environment by itself, and keeps the page when it changes', async () => {

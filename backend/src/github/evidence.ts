@@ -1,0 +1,94 @@
+/** Decides whether a saved script may be published, from its runs and reviews. */
+import { ExecutionItem, ExecutionJob, hashScript } from '../jobs/execution-jobs';
+import { getOutcome, getOutcomeLabel } from '../review/outcome';
+import { ReviewService } from '../review/review.service';
+import { JobStore } from '../store/job-store';
+import { Review } from '../store/review-store';
+
+/** Why this exact version of a script may be published. */
+export interface Evidence {
+  /** The run status and the review together. Only these two can be published */
+  outcome: 'passed' | 'passed-approved';
+  scriptHash: string;
+  environment?: string;
+  /** The run that passed. For an approved healing without a later run, the run of the healed copy */
+  runId: string;
+  jobId?: string;
+  ranAt?: string;
+  /** What Playwright itself reported. Says nothing about approval */
+  playwright: { passed: number; failed: number };
+  /** The decision on the healing this version contains */
+  review?: { id: string; approvedAt: string; actor: string; comment?: string };
+}
+
+export type Assessment = { evidence: Evidence; problem?: undefined } | { evidence?: undefined; problem: string; outcome?: string };
+
+export function assessScript(key: string, code: string, jobs: JobStore, reviews: ReviewService): Assessment {
+  const scriptHash = hashScript(code);
+  const fileName = `${key}.spec.ts`;
+  const ofScript = reviews.list().filter((review) => review.fileName === fileName);
+
+  // This version came from healing, or equals a healed copy: a person must have approved exactly this text
+  const sameText = ofScript.filter((review) => review.healedCode === code);
+  const review = sameText.find(({ status }) => status !== 'superseded') || sameText[0];
+  if (review && review.status !== 'approved') return refuse(getOutcome('passed', true, review.status), 'Only an approved healing can be published');
+
+  const run = findLatestRun(key, scriptHash, jobs);
+  if (run) {
+    const { job, item } = run;
+    const healed = item.healed?.status === 'passed';
+    const outcome = getOutcome(item.status, healed, item.reviewId ? reviews.find(item.reviewId)?.status : undefined);
+    if (healed) return refuse(outcome, 'The saved script itself failed, and only its healed copy passed');
+    if (item.status !== 'passed') return refuse(outcome, 'The latest run of this version did not pass');
+    return {
+      evidence: {
+        outcome: review ? 'passed-approved' : 'passed',
+        scriptHash,
+        environment: job.environment,
+        runId: item.original!.runId,
+        jobId: job.id,
+        ranAt: item.finishedAt,
+        playwright: { passed: 1, failed: 0 },
+        review: review && toDecision(review),
+      },
+    };
+  }
+
+  if (review) {
+    return {
+      evidence: {
+        outcome: 'passed-approved',
+        scriptHash,
+        environment: review.environment,
+        runId: review.healedRunId,
+        jobId: review.jobId,
+        ranAt: review.createdAt,
+        // The saved script failed first, and then its healed copy passed
+        playwright: { passed: 1, failed: 1 },
+        review: toDecision(review),
+      },
+    };
+  }
+
+  const newest = ofScript.find(({ status }) => status !== 'superseded');
+  if (newest?.status === 'approved') return { problem: 'The script was changed after its healing was approved. Run the current version first' };
+  return { problem: 'The current version of this script has not been run. Run it first' };
+}
+
+const refuse = (outcome: string, reason: string): Assessment => ({ outcome, problem: `${getOutcomeLabel(outcome)}. ${reason}` });
+
+function toDecision(review: Review): Evidence['review'] {
+  const decision = [...review.history].reverse().find(({ action }) => action === 'approved');
+  return { id: review.id, approvedAt: decision?.at || '', actor: decision?.actor || '', comment: decision?.comment };
+}
+
+/** The newest finished run of exactly this version, whether it passed or failed. */
+function findLatestRun(key: string, scriptHash: string, jobs: JobStore): { job: ExecutionJob; item: ExecutionItem } | undefined {
+  for (const stored of jobs.list()) {
+    if (stored.type !== 'execute') continue;
+    const job = stored as ExecutionJob;
+    const item = job.items.find((entry) => entry.key === key && entry.scriptHash === scriptHash && ['passed', 'failed'].includes(entry.status));
+    if (item) return { job, item };
+  }
+  return undefined;
+}

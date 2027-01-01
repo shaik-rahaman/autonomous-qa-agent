@@ -131,6 +131,10 @@ export const ExecutionPanel = ({
         </div>
       )}
 
+      {healedPass && executionResults && (
+        <p className="text-xs text-gray-400">Playwright's raw count, which does not show whether the healing was approved:</p>
+      )}
+
       {/* Results Summary */}
       {executionResults && (
         <div className="grid grid-cols-4 gap-2 flex-shrink-0">

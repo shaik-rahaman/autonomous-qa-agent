@@ -1,30 +1,18 @@
 /**
  * Human review of healed scripts
  */
-import { NextFunction, Request, Response, Router } from 'express';
+import { Request, Response, Router } from 'express';
 import { hasReport } from '../execution/run-artifacts';
 import { diffLines } from '../review/line-diff';
 import { ReviewError, ReviewService } from '../review/review.service';
 import { Review } from '../store/review-store';
 import { logger } from '../utils/logger';
+import { requireOwnPage } from './own-page';
 
 const LISTED_REVIEWS = 200;
 
 const toSummary = ({ originalCode: _original, healedCode: _healed, ...review }: Review) => review;
 const reportUrl = (runId: string) => (hasReport(runId) ? `/report/${runId}/` : undefined);
-
-/** Other websites open in the same browser must not be able to decide. Requests without an origin do not come from a page. */
-function requireOwnPage(req: Request, res: Response, next: NextFunction) {
-  const origin = req.get('origin');
-  if (!origin) return next();
-  try {
-    const { host, hostname } = new URL(origin);
-    if (host === req.get('host') || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return next();
-  } catch {
-    // "null" and other values that are not an address
-  }
-  res.status(403).json({ error: 'Reviews can only be decided in the app itself' });
-}
 
 export function createReviewRouter(reviews: ReviewService): Router {
   const router = Router();

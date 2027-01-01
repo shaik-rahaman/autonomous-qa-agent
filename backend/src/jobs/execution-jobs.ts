@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import fs from 'fs';
 import { Environment, EnvironmentName, getRunVariables, getTestData, redactTestData, toRelativeUrl } from '../config/environments';
 import { Failure } from '../execution/failure-classifier';
@@ -8,6 +8,7 @@ import { LangChainOrchestrationResult, runWithLangChain } from '../orchestrator/
 import { ReviewService } from '../review/review.service';
 import { scriptExecutor } from '../services/script-executor';
 import { JobStore, LOCAL_ACTOR, StoredJob } from '../store/job-store';
+import { FileManager } from '../utils/file-manager';
 import { logger } from '../utils/logger';
 
 /** One run of a script. Its report is found by runId. */
@@ -24,6 +25,8 @@ export interface ExecutionItem {
   fileName?: string;
   startedAt?: string;
   finishedAt?: string;
+  /** Fingerprint of the saved script that was run. Unset when it changed during the run */
+  scriptHash?: string;
   /** Why nothing was run */
   error?: string;
   /** The run of the script as saved */
@@ -41,6 +44,7 @@ export interface ExecutionJob extends StoredJob {
   items: ExecutionItem[];
 }
 
+export const hashScript = (code: string) => createHash('sha256').update(code).digest('hex');
 const now = () => new Date().toISOString();
 
 /** Runs scripts one at a time, so one failure never stops the others. */
@@ -132,8 +136,9 @@ export class ExecutionJobs {
 
 async function runItem(item: ExecutionItem, environment: Environment, signal: AbortSignal): Promise<LangChainOrchestrationResult> {
   const fileName = `${item.key}.spec.ts`;
-  const startUrl = checkSpec(item, fileName, environment);
+  const { code, startUrl } = checkSpec(item, fileName, environment);
   item.fileName = fileName;
+  item.scriptHash = hashScript(code);
 
   const result = await runWithLangChain({
     testFile: fileName,
@@ -141,6 +146,8 @@ async function runItem(item: ExecutionItem, environment: Environment, signal: Ab
     variables: getRunVariables(environment),
     signal,
   });
+  // The result says nothing about a version that was saved while the test ran
+  if (FileManager.readScript(fileName) !== code) delete item.scriptHash;
   const passed = result.status === 'passed';
   if (signal.aborted && !passed) {
     item.status = 'cancelled';
@@ -169,8 +176,8 @@ async function runItem(item: ExecutionItem, environment: Environment, signal: Ab
   return result;
 }
 
-/** Refuses a script that is missing, belongs to another test case or would leave the environment. Returns its start address. */
-function checkSpec(item: ExecutionItem, fileName: string, { name, baseUrl }: Environment): string {
+/** Refuses a script that is missing, belongs to another test case or would leave the environment. Returns it with its start address. */
+function checkSpec(item: ExecutionItem, fileName: string, { name, baseUrl }: Environment): { code: string; startUrl: string } {
   let code: string;
   try {
     code = fs.readFileSync(scriptExecutor.resolveGeneratedTestPath(fileName), 'utf-8');
@@ -194,7 +201,7 @@ function checkSpec(item: ExecutionItem, fileName: string, { name, baseUrl }: Env
     const settings = missing.map((value) => `${name}_TEST_DATA_${value}`).join(', ');
     throw new Error(`Test data is missing. Set ${settings} in backend/.env, then restart the backend`);
   }
-  return new URL(urls[0] || './', baseUrl).href;
+  return { code, startUrl: new URL(urls[0] || './', baseUrl).href };
 }
 
 function toRecord(failure: Failure | undefined, errors: string[]): RunRecord['failure'] {

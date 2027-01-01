@@ -268,6 +268,8 @@ MCP_SERVER_URL=http://localhost:4000
 LOG_LEVEL=debug
 ```
 
+To create pull requests, also set `GITHUB_TOKEN`. See [Publishing to GitHub](../ARCHITECTURE.md#publishing-to-github) for the access it needs. Never commit this file.
+
 ---
 
 ## 🔍 Features

@@ -62,7 +62,13 @@ export function summarize(items: ExecutionItem[]) {
   const count = (status: ExecutionStatus) => items.filter((item) => item.status === status).length;
   const outcomes: Record<string, number> = {};
   for (const { outcome } of items) outcomes[outcome] = (outcomes[outcome] || 0) + 1;
-  return { outcomes, unfinished: count('failed') + count('cancelled') };
+  const runs = items.flatMap(({ original, healed }) => [original, healed]).filter((run): run is RunRecord => !!run);
+  return {
+    outcomes,
+    unfinished: count('failed') + count('cancelled'),
+    /** What Playwright itself counted, when that differs from the outcomes because of healing */
+    raw: items.some(({ healed }) => healed) ? { passed: runs.filter((run) => run.status === 'passed').length, failed: runs.filter((run) => run.status === 'failed').length } : undefined,
+  };
 }
 
 export const useExecution = create<ExecutionState>((set, get) => {
