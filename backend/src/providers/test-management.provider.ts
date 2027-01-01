@@ -4,6 +4,8 @@ export interface TestManagementProvider {
   listApplications(projectKey: string): Promise<Applications>;
   listModules(projectKey: string): Promise<string[]>;
   listTestCases(filter: TestCaseFilter): Promise<TestCaseList>;
+  /** Null when there is no such test case. */
+  getTestCase(key: string): Promise<TestCaseDetails | null>;
 }
 
 export interface Project {
@@ -29,6 +31,13 @@ export interface TestCaseSummary {
   status?: string;
   priority?: string;
   modules: string[];
+}
+
+export interface TestCaseDetails {
+  key: string;
+  summary: string;
+  /** The text that holds the steps and expected results */
+  content: string;
 }
 
 export interface TestCaseList {

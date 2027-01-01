@@ -70,6 +70,19 @@ export class FileManager {
   }
 
   /**
+   * Save a script that has already been checked, exactly as it is, with its Gherkin file.
+   * Overwrites the files of an earlier generation of the same test case.
+   */
+  static saveCheckedTest(baseName: string, code: string, gherkin: string): string {
+    const fileName = `${baseName}.spec.ts`;
+    if (!isSafeSpecFileName(fileName)) throw new Error(`Invalid test file name: ${fileName}`);
+    this.ensureDirectoriesExist();
+    fs.writeFileSync(path.join(GHERKIN_DIR, `${baseName}.feature`), `${gherkin}\n`, 'utf-8');
+    fs.writeFileSync(path.join(SCRIPTS_DIR, fileName), code, 'utf-8');
+    return fileName;
+  }
+
+  /**
    * Save generated test script (overwrites if exists)
    * CRITICAL: Validates code before saving to ensure it's valid Playwright
    */

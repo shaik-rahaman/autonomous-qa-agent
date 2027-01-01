@@ -3,10 +3,12 @@ import express from 'express';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
 import jiraRoutes from '../jira-routes';
+import jobRoutes from '../job-routes';
 import routes from '../routes';
 import { AgentExecutor } from '../../agent/executor';
 import { JiraApiError, JiraClient } from '../../jira/jira.client';
 import { runWithLangChain } from '../../orchestrator/langchain.orchestrator';
+import { MCPClient } from '../../mcp/client';
 import { FileManager } from '../../utils/file-manager';
 
 jest.mock('../../orchestrator/langchain.orchestrator', () => ({ runWithLangChain: jest.fn() }));
@@ -15,7 +17,7 @@ let server: Server;
 const http = axios.create({ validateStatus: () => true });
 
 beforeAll(async () => {
-  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes);
+  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes).use('/api', jobRoutes);
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
@@ -75,5 +77,32 @@ describe('workspace lookups', () => {
     const response = await http.get('/jira/projects/GEN/modules');
     expect(response.status).toBe(502);
     expect(response.data).toEqual({ error: 'Jira said no' });
+  });
+});
+
+describe('generation jobs', () => {
+  it.each([
+    [{ url: 'https://app.test' }],
+    [{ issueKeys: [], url: 'https://app.test' }],
+    [{ issueKeys: ['../x'], url: 'https://app.test' }],
+    [{ issueKeys: ['GEN-1'], url: 'file:///etc/passwd' }],
+    [{ issueKeys: ['GEN-1'] }],
+  ])('POST /jobs/generate rejects %j', async (body) => {
+    expect((await http.post('/jobs/generate', body)).status).toBe(400);
+  });
+
+  it('starts in the background and reports the failure of a test case', async () => {
+    jest.spyOn(MCPClient.prototype, 'getDomJson').mockRejectedValue(new Error('unreachable'));
+    const started = await http.post('/jobs/generate', { issueKeys: ['GEN-1'], url: 'https://app.test' });
+    expect(started.status).toBe(202);
+    let job = started.data;
+    while (job.status === 'running') job = (await http.get(`/jobs/${job.id}`)).data;
+    expect(job.items).toEqual([{ key: 'GEN-1', status: 'failed', error: expect.stringContaining('unreachable') }]);
+    expect((await http.get(`/jobs/${job.id}/scripts/GEN-1`)).status).toBe(404);
+  });
+
+  it('returns 404 for an unknown job', async () => {
+    expect((await http.get('/jobs/nope')).status).toBe(404);
+    expect((await http.post('/jobs/nope/cancel')).status).toBe(404);
   });
 });
