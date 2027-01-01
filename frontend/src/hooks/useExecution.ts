@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import { ReviewStatus } from '@/hooks/useReviews';
 import { apiService } from '@/utils/api-client';
+import { Outcome } from '@/utils/outcome';
 
 export type ExecutionStatus = 'queued' | 'running' | 'passed' | 'failed' | 'cancelled';
 
@@ -22,6 +24,11 @@ export interface ExecutionItem {
   error?: string;
   original?: RunRecord;
   healed?: RunRecord & { originalSelector: string; newSelector: string };
+  /** Whether a person accepted the healing. Separate from status, which says how the run went */
+  reviewId?: string;
+  review?: ReviewStatus;
+  /** Both together, for showing */
+  outcome: Outcome;
 }
 
 export interface ExecutionJob {
@@ -50,18 +57,12 @@ const POLL_MS = 1500;
 
 export const isExecuting = (job: ExecutionJob | null) => !!job && !job.finishedAt;
 
-/** Healed tests are counted apart, because a person still has to check them. */
+/** Healed tests are counted by their review, never as plain passes. */
 export function summarize(items: ExecutionItem[]) {
   const count = (status: ExecutionStatus) => items.filter((item) => item.status === status).length;
-  const healed = items.filter((item) => item.healed?.status === 'passed').length;
-  return {
-    total: items.length,
-    passed: count('passed') - healed,
-    healed,
-    failed: count('failed'),
-    cancelled: count('cancelled'),
-    waiting: count('queued') + count('running'),
-  };
+  const outcomes: Record<string, number> = {};
+  for (const { outcome } of items) outcomes[outcome] = (outcomes[outcome] || 0) + 1;
+  return { outcomes, unfinished: count('failed') + count('cancelled') };
 }
 
 export const useExecution = create<ExecutionState>((set, get) => {

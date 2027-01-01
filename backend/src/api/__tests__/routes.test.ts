@@ -6,21 +6,25 @@ import { AddressInfo } from 'net';
 import path from 'path';
 import jiraRoutes from '../jira-routes';
 import { createJobRouter } from '../job-routes';
+import { createReviewRouter } from '../review-routes';
 import routes from '../routes';
 import { AgentExecutor } from '../../agent/executor';
 import { JiraApiError, JiraClient } from '../../jira/jira.client';
 import { runWithLangChain } from '../../orchestrator/langchain.orchestrator';
 import { MCPClient } from '../../mcp/client';
+import { ReviewService } from '../../review/review.service';
 import { scriptExecutor } from '../../services/script-executor';
 import { FileManager } from '../../utils/file-manager';
 
 jest.mock('../../orchestrator/langchain.orchestrator', () => ({ runWithLangChain: jest.fn() }));
 
+const reviews = new ReviewService();
 let server: Server;
 const http = axios.create({ validateStatus: () => true });
 
 beforeAll(async () => {
-  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes).use('/api', createJobRouter());
+  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes).use('/api', createJobRouter(undefined, reviews)).use('/api', createReviewRouter(reviews));
+  app.locals.reviews = reviews;
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
@@ -166,5 +170,70 @@ describe('environments and execution jobs', () => {
     } finally {
       fs.rmSync(file);
     }
+  });
+});
+
+describe('reviews of healed scripts', () => {
+  const name = 'zz-review.spec.ts';
+  const folder = scriptExecutor.getGeneratedScriptsDirectory();
+  const file = path.join(folder, name);
+  const [before, after] = ['test("x", async ({ page }) => { await page.click("#a"); });\n', 'test("x", async ({ page }) => { await page.click("#b"); });\n'];
+  const removeFiles = () => fs.readdirSync(folder).filter((entry) => entry.startsWith(name)).forEach((entry) => fs.rmSync(path.join(folder, entry)));
+  afterEach(removeFiles);
+
+  let runs = 1;
+  /** Runs a saved script whose healed copy passes. */
+  const heal = async (fileName = name) => {
+    fs.writeFileSync(path.join(folder, fileName), before);
+    const failure = { category: 'locator' as const, message: 'not found', canHeal: true };
+    jest.mocked(runWithLangChain).mockResolvedValue({
+      id: `r${++runs}`, status: 'passed', healed: true, errors: [],
+      original: { id: 'r1', failure, originalSelector: '#a', newSelector: '#b', strategy: 's', copy: { originalCode: before, healedCode: after } },
+    } as any);
+    return (await http.post('/execute', { fileName })).data;
+  };
+
+  it('a healed single run waits for review and is replaced only after approval', async () => {
+    const { reviewId, status } = await heal();
+    expect(status).toBe('passed');
+    const { data } = await http.get('/reviews');
+    expect(data.pending).toEqual([expect.objectContaining({ id: reviewId, status: 'pending', fileName: name })]);
+    expect(JSON.stringify(data)).not.toContain('page.click');
+    const details = (await http.get(`/reviews/${reviewId}`)).data;
+    expect(details.diff[0].map((line: any) => line.type)).toEqual(['removed', 'added', 'same']);
+    expect(details.healedCode).toBeUndefined();
+    expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+
+    const approved = await http.post(`/reviews/${reviewId}/approve`, { comment: 'ok' }, { headers: { Origin: 'http://localhost:5173' } });
+    expect(approved.data).toMatchObject({ status: 'approved', history: [{}, { actor: 'local', comment: 'ok' }, { action: 'applied' }] });
+    expect(fs.readFileSync(file, 'utf-8')).toBe(after);
+    expect((await http.post(`/reviews/${reviewId}/approve`)).status).toBe(409);
+    expect((await http.get('/reviews')).data).toMatchObject({ pending: [], decided: [{ id: reviewId }] });
+  });
+
+  it('rejects only with a reason', async () => {
+    const { reviewId } = await heal();
+    expect((await http.post(`/reviews/${reviewId}/reject`, {})).status).toBe(400);
+    expect((await http.post(`/reviews/${reviewId}/reject`, { comment: 5 })).status).toBe(400);
+    expect((await http.post(`/reviews/${reviewId}/reject`, { comment: 'wrong' })).data.status).toBe('rejected');
+    expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+  });
+
+  it.each(['https://evil.test', 'null', 'http://localhost.evil.test'])('a page from %s cannot decide', async (origin) => {
+    const { reviewId } = await heal();
+    for (const decision of ['approve', 'reject']) {
+      expect((await http.post(`/reviews/${reviewId}/${decision}`, { comment: 'x' }, { headers: { Origin: origin } })).status).toBe(403);
+    }
+    expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+  });
+
+  it('does not review pasted scripts, and returns 404 for an unknown review', async () => {
+    try {
+      expect((await heal('temp-zz-pasted.spec.ts')).reviewId).toBeUndefined();
+    } finally {
+      fs.rmSync(path.join(folder, 'temp-zz-pasted.spec.ts'));
+    }
+    expect((await http.get('/reviews/nope')).status).toBe(404);
+    expect((await http.post('/reviews/nope/approve')).status).toBe(404);
   });
 });

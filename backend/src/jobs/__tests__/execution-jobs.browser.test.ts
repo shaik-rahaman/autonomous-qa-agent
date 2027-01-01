@@ -6,6 +6,7 @@ import path from 'path';
 import { Environment } from '../../config/environments';
 import { getRunArtifacts } from '../../execution/run-artifacts';
 import { scriptExecutor } from '../../services/script-executor';
+import { ReviewService } from '../../review/review.service';
 import { ExecutionItem, ExecutionJob, ExecutionJobs } from '../execution-jobs';
 
 jest.setTimeout(240000);
@@ -14,7 +15,8 @@ const dir = scriptExecutor.getGeneratedScriptsDirectory();
 const servers: Server[] = [];
 const runs: string[] = [];
 const environments: Record<string, Environment> = {};
-const jobs = new ExecutionJobs();
+const reviews = new ReviewService();
+const jobs = new ExecutionJobs(undefined, reviews);
 
 const page = (site: string, url = '') => {
   if (url.startsWith('/app/broken')) return '<h1>Oops</h1>';
@@ -77,6 +79,18 @@ it('tells failures apart, and heals only the locator', async () => {
   expect(disabled).toMatchObject({ status: 'failed', original: { failure: { category: 'application' } } });
   expect(broken).toMatchObject({ status: 'failed', original: { failure: { category: 'application', message: expect.stringContaining('HTTP 500') } } });
   for (const item of [shared, disabled, broken]) expect(item.healed).toBeUndefined();
+
+  // Nothing is left behind that could be committed
+  expect(fs.readdirSync(dir).filter((name) => name.startsWith('temp-healed-') && name.includes('ZZWEB-'))).toEqual([]);
+  expect(reviews.list('pending').map(({ id }) => id)).toEqual([healed.reviewId]);
+});
+
+it('passes without healing once the healing is approved', async () => {
+  const [review] = reviews.list('pending');
+  reviews.approve(review.id);
+  const [item] = await finish(jobs.start(['ZZWEB-2'], environments.STAGE));
+  expect(item).toMatchObject({ status: 'passed', original: { status: 'passed' } });
+  expect(item.healed).toBeUndefined();
 });
 
 it('stops a running test when cancelled', async () => {

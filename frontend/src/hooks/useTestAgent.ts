@@ -30,12 +30,16 @@ export interface TestAgentState {
 
   // Healing state
   healed: boolean;
+  /** The status and the review together, as read after the run */
+  outcome?: string;
+  reviewId?: string;
   reused: boolean;
   retryCount: number;
   healedSteps: HealedStep[];
   healingDetails: HealingDetails | null;
   timeline: TimelineEvent[];
   setHealed: (healed: boolean) => void;
+  setReview: (outcome?: string, reviewId?: string) => void;
   setReused: (reused: boolean) => void;
   setRetryCount: (count: number) => void;
   setHealedSteps: (steps: HealedStep[]) => void;
@@ -96,6 +100,7 @@ export const useTestAgent = create<TestAgentState>((set) => ({
   healingDetails: null,
   timeline: [],
   setHealed: (healed) => set({ healed }),
+  setReview: (outcome, reviewId) => set({ outcome, reviewId }),
   setReused: (reused) => set({ reused }),
   setRetryCount: (count) => set({ retryCount: count }),
   setHealedSteps: (steps) => set({ healedSteps: steps }),
@@ -134,6 +139,8 @@ export const useTestAgent = create<TestAgentState>((set) => ({
       executionId: '',
       executionResults: null,
       healed: false,
+      outcome: undefined,
+      reviewId: undefined,
       reused: false,
       retryCount: 0,
       healedSteps: [],

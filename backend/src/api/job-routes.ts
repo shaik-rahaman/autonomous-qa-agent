@@ -8,6 +8,8 @@ import { hasReport } from '../execution/run-artifacts';
 import { ExecutionItem, ExecutionJob, ExecutionJobs, RunRecord } from '../jobs/execution-jobs';
 import { GenerationItem, GenerationJob, GenerationJobs } from '../jobs/generation-jobs';
 import { JiraProvider } from '../providers/jira.provider';
+import { getOutcome } from '../review/outcome';
+import { ReviewService } from '../review/review.service';
 import { JobStore, StoredJob } from '../store/job-store';
 import { FileManager } from '../utils/file-manager';
 import { resolveRepoRootFrom } from '../utils/repo-utils';
@@ -18,7 +20,9 @@ const LISTED_JOBS = 50;
 
 type Job = GenerationJob | ExecutionJob;
 
-export const historyFolder = () => path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', 'jobs');
+const dataFolder = (name: string) => path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', name);
+export const historyFolder = () => dataFolder('jobs');
+export const reviewFolder = () => dataFolder('reviews');
 
 /** Progress only. Scripts are fetched one at a time. */
 function toGenerationItem({ result, ...item }: GenerationItem) {
@@ -33,23 +37,34 @@ function toGenerationItem({ result, ...item }: GenerationItem) {
   };
 }
 
-function toExecutionItem(item: ExecutionItem) {
-  const withReport = <T extends RunRecord>(run?: T) =>
-    run && { ...run, reportUrl: hasReport(run.runId) ? `/report/${run.runId}/` : undefined };
-  return { ...item, original: withReport(item.original), healed: withReport(item.healed) };
+/** What the run status and the review say together. Generated items have neither healing nor a review. */
+function readOutcome(item: ExecutionItem, reviews: ReviewService) {
+  const review = item.reviewId ? reviews.find(item.reviewId)?.status : undefined;
+  return { review, outcome: getOutcome(item.status, item.healed?.status === 'passed', review) };
 }
 
-function toProgress(job: Job) {
+function toExecutionItem(item: ExecutionItem, reviews: ReviewService) {
+  const withReport = <T extends RunRecord>(run?: T) =>
+    run && { ...run, reportUrl: hasReport(run.runId) ? `/report/${run.runId}/` : undefined };
+  return { ...item, ...readOutcome(item, reviews), original: withReport(item.original), healed: withReport(item.healed) };
+}
+
+function toProgress(job: Job, reviews: ReviewService) {
   const jira = process.env.JIRA_URL?.replace(/\/+$/, '');
-  const items = job.type === 'generate' ? job.items.map(toGenerationItem) : job.items.map(toExecutionItem);
+  const items = job.type === 'generate' ? job.items.map(toGenerationItem) : job.items.map((item) => toExecutionItem(item, reviews));
   return { ...job, items: items.map((item) => ({ ...item, jiraUrl: jira && `${jira}/browse/${item.key}` })) };
 }
 
-function toSummary({ id, type, createdAt, finishedAt, status, environment, items }: StoredJob) {
+function toSummary({ id, type, createdAt, finishedAt, status, environment, items }: StoredJob, reviews: ReviewService) {
   const counts: Record<string, number> = {};
-  for (const item of items) counts[item.status] = (counts[item.status] || 0) + 1;
+  const outcomes: Record<string, number> = {};
+  for (const item of items) {
+    const { outcome } = readOutcome(item as ExecutionItem, reviews);
+    counts[item.status] = (counts[item.status] || 0) + 1;
+    outcomes[outcome] = (outcomes[outcome] || 0) + 1;
+  }
   const healed = items.filter((item) => (item as ExecutionItem).healed?.status === 'passed').length;
-  return { id, type, createdAt, finishedAt, status, environment, total: items.length, counts, healed, keys: items.map((item) => item.key) };
+  return { id, type, createdAt, finishedAt, status, environment, total: items.length, counts, outcomes, healed, keys: items.map((item) => item.key) };
 }
 
 function isWebUrl(value: unknown): value is string {
@@ -73,11 +88,11 @@ function readEnvironment(value: unknown): Environment | { problem: string; baseU
 }
 
 /** Without a history folder, jobs are kept in memory only. */
-export function createJobRouter(folder?: string): Router {
+export function createJobRouter(folder?: string, reviews = new ReviewService()): Router {
   const router = Router();
   const store = new JobStore(folder);
   const generation = new GenerationJobs(new JiraProvider(), store);
-  const execution = new ExecutionJobs(store);
+  const execution = new ExecutionJobs(store, reviews);
   const find = (id: string) => store.get(id) as Job | undefined;
 
   /** GET /environments - names and addresses, never test data */
@@ -92,13 +107,13 @@ export function createJobRouter(folder?: string): Router {
     if (problem) return res.status(400).json({ error: problem });
     if (!isWebUrl(url)) return res.status(400).json({ error: 'url must be a full http or https address' });
 
-    if (!name) return res.status(202).json(toProgress(generation.start(issueKeys, url)));
+    if (!name) return res.status(202).json(toProgress(generation.start(issueKeys, url), reviews));
     const environment = readEnvironment(name);
     if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
     if (toRelativeUrl(url, environment.baseUrl) === undefined) {
       return res.status(400).json({ error: `The start page is not in ${name}. It must begin with ${environment.baseUrl}` });
     }
-    res.status(202).json(toProgress(generation.start(issueKeys, url, environment as Environment)));
+    res.status(202).json(toProgress(generation.start(issueKeys, url, environment as Environment), reviews));
   });
 
   /** POST /jobs/execute { issueKeys, environment } */
@@ -108,21 +123,21 @@ export function createJobRouter(folder?: string): Router {
     if (problem) return res.status(400).json({ error: problem });
     const environment = readEnvironment(name);
     if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
-    res.status(202).json(toProgress(execution.start(issueKeys, environment as Environment)));
+    res.status(202).json(toProgress(execution.start(issueKeys, environment as Environment), reviews));
   });
 
   /** GET /jobs?issueKey=GEN-1 - newest first */
   router.get('/jobs', (req: Request, res: Response) => {
     const { issueKey } = req.query;
     const jobs = store.list().filter((job) => !issueKey || job.items.some((item) => item.key === issueKey));
-    res.json({ jobs: jobs.slice(0, LISTED_JOBS).map(toSummary) });
+    res.json({ jobs: jobs.slice(0, LISTED_JOBS).map((job) => toSummary(job, reviews)) });
   });
 
   /** GET /jobs/:id */
   router.get('/jobs/:id', (req: Request, res: Response) => {
     const job = find(req.params.id);
     if (!job) return res.status(404).json({ error: 'Job not found' });
-    res.json(toProgress(job));
+    res.json(toProgress(job, reviews));
   });
 
   /** POST /jobs/:id/cancel */
@@ -131,7 +146,7 @@ export function createJobRouter(folder?: string): Router {
     if (!job) return res.status(404).json({ error: 'Job not found' });
     if (job.type === 'generate') generation.cancel(job);
     else execution.cancel(job);
-    res.json(toProgress(job));
+    res.json(toProgress(job, reviews));
   });
 
   /** GET /jobs/:id/scripts/:key - the files as they are now */

@@ -10,6 +10,8 @@ export interface JobSummary {
   environment?: string;
   total: number;
   counts: Record<string, number>;
+  /** The same items, with healed passes counted by their review */
+  outcomes: Record<string, number>;
   healed: number;
   keys: string[];
 }

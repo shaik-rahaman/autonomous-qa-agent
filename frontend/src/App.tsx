@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import { useEnvironments } from '@/hooks/useEnvironments';
+import { useReviews } from '@/hooks/useReviews';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { apiService } from '@/utils/api-client';
+import { describeHealedPass } from '@/utils/outcome';
 import { MCPStatusIndicator } from '@/components/MCPStatusIndicator';
 import { JiraConnectionStatus } from '@/components/JiraConnectionStatus';
 import { TestCaseInput } from '@/components/TestCaseInput';
@@ -42,6 +44,7 @@ export default function App() {
     reportUrl,
     setReportUrl,
     setHealed,
+    setReview,
     setReused,
     setRetryCount,
     setHealedSteps,
@@ -161,7 +164,9 @@ export default function App() {
             appendLog(`[INFO] Timeline with ${result.timeline.length} events captured`);
           }
           
-          appendLog(`[COMPLETE] Test ${result.status} - Duration: ${result.duration}ms`);
+          setReview(result.outcome, result.reviewId);
+          const healedPass = describeHealedPass(result);
+          appendLog(`[COMPLETE] Test ${healedPass?.label || result.status} - Duration: ${result.duration}ms`);
 
           // Set report URL if provided by backend
           if (result.reportUrl) {
@@ -177,7 +182,7 @@ export default function App() {
           setActiveTab('report');
 
           if (result.status === 'passed') {
-            toast.success('Test passed!');
+            toast.success(healedPass?.label || 'Test passed!');
           } else {
             toast.error(`Test failed: ${result.errors.join(', ')}`);
             appendLog(`[ERRORS] ${result.errors.join('\n')}`);
@@ -228,6 +233,7 @@ export default function App() {
     
     // Reset healing information
     setHealed(false);
+    setReview();
     setReused(false);
     setRetryCount(0);
     setHealedSteps([]);
@@ -247,6 +253,10 @@ export default function App() {
       setExecutionId(response.id);
       appendLog(`[INFO] Execution ID: ${response.id}`);
       appendLog(`[INFO] Test File: ${scriptFileName}`);
+      if (response.reviewId) {
+        appendLog('[HEALING] The healed script is awaiting review under Select Test Cases');
+        void useReviews.getState().load();
+      }
 
       // Start polling for results
       pollExecutionResult(response.id);

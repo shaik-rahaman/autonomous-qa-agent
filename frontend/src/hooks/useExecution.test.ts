@@ -14,7 +14,7 @@ const job = (id: string, finished: boolean, ...statuses: ExecutionItem['status']
   id, type: 'execute', environment: 'STAGE', baseUrl: 'https://stage.test/', createdAt: '2027-01-01T10:00:00Z',
   finishedAt: finished ? '2027-01-01T10:01:00Z' : undefined,
   status: finished ? 'completed' : 'running',
-  items: statuses.map((status, i) => ({ key: `GEN-${i + 1}`, status })),
+  items: statuses.map((status, i) => ({ key: `GEN-${i + 1}`, status, outcome: status })),
 });
 
 beforeEach(() => {
@@ -58,10 +58,14 @@ it('shows a refused run as an error', async () => {
   expect(state()).toMatchObject({ error: 'Set UAT_BASE_URL in backend/.env', isStarting: false, job: null });
 });
 
-it('counts healed tests apart from passed ones', () => {
-  const healed = { runId: 'r', status: 'passed' as const, originalSelector: '#a', newSelector: '#b' };
-  const items = [...job('a', true, 'passed', 'failed', 'cancelled').items, { key: 'GEN-4', status: 'passed' as const, healed }];
-  expect(summarize(items)).toEqual({ total: 4, passed: 1, healed: 1, failed: 1, cancelled: 1, waiting: 0 });
+it('counts healed tests by their review, and runs again only what failed or was cancelled', () => {
+  const items = job('a', true, 'passed', 'failed', 'cancelled', 'passed', 'passed').items;
+  items[3].outcome = 'passed-awaiting-review';
+  items[4].outcome = 'passed-rejected';
+  expect(summarize(items)).toEqual({
+    outcomes: { passed: 1, failed: 1, cancelled: 1, 'passed-awaiting-review': 1, 'passed-rejected': 1 },
+    unfinished: 2,
+  });
 });
 
 it('never selects an environment by itself, and keeps the page when it changes', async () => {

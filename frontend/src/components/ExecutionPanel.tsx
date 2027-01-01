@@ -1,3 +1,4 @@
+import { useHealedPass } from '@/hooks/useHealedPass';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { Play, RotateCcw, CheckCircle2, XCircle, Zap } from 'lucide-react';
 import { ExecutionTimeline } from './ExecutionTimeline';
@@ -25,6 +26,7 @@ export const ExecutionPanel = ({
     timeline,
   } = useTestAgent();
 
+  const healedPass = useHealedPass();
   const canExecute = script.length > 0 && !isLoading;
   const canRetry = executionStatus === 'failed' && !isLoading;
 
@@ -53,7 +55,7 @@ export const ExecutionPanel = ({
       <div className="flex items-center justify-between flex-shrink-0">
         <div>
           <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Status</p>
-          <div className={`px-4 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r ${getStatusColor(executionStatus)} inline-flex items-center gap-2 shadow-lg`}>
+          <div className={`px-4 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r ${healedPass ? `from-gray-700 to-gray-800 ${healedPass.color}` : getStatusColor(executionStatus)} inline-flex items-center gap-2 shadow-lg`}>
             {isLoading && executionStatus === 'running' ? (
               <span className="flex items-center gap-2">
                 <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -61,7 +63,7 @@ export const ExecutionPanel = ({
               </span>
             ) : executionStatus === 'passed' ? (
               <span className="flex items-center gap-2">
-                <span>✅</span> {getStatusLabel(executionStatus)}
+                <span>{healedPass ? '🔧' : '✅'}</span> {healedPass?.label || getStatusLabel(executionStatus)}
               </span>
             ) : executionStatus === 'failed' ? (
               <span className="flex items-center gap-2">
