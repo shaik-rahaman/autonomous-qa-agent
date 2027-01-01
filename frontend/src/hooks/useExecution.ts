@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { ReviewStatus } from '@/hooks/useReviews';
 import { apiService } from '@/utils/api-client';
 
 export type ExecutionStatus = 'queued' | 'running' | 'passed' | 'failed' | 'cancelled';
@@ -22,6 +23,9 @@ export interface ExecutionItem {
   error?: string;
   original?: RunRecord;
   healed?: RunRecord & { originalSelector: string; newSelector: string };
+  /** Whether a person accepted the healing. Separate from status, which says how the run went */
+  reviewId?: string;
+  review?: ReviewStatus;
 }
 
 export interface ExecutionJob {

@@ -6,7 +6,10 @@ import 'dotenv/config';
 import express, { Express } from 'express';
 import routes from './api/routes';
 import jiraRoutes from './api/jira-routes';
-import { createJobRouter, historyFolder } from './api/job-routes';
+import { createJobRouter, historyFolder, reviewFolder } from './api/job-routes';
+import { createReviewRouter } from './api/review-routes';
+import { ReviewService } from './review/review.service';
+import { ReviewStore } from './store/review-store';
 import { executorService } from './execution/executor-service';
 import { logger } from './utils/logger';
 import { initializePlaywrightBrowsers } from './execution/browser-setup';
@@ -217,9 +220,12 @@ app.get('/report/:id', (req, res) => {
 });
 
 // Routes
+const reviews = new ReviewService(new ReviewStore(reviewFolder()));
+app.locals.reviews = reviews;
 app.use('/api', routes);
 app.use('/api', jiraRoutes);
-app.use('/api', createJobRouter(historyFolder()));
+app.use('/api', createJobRouter(historyFolder(), reviews));
+app.use('/api', createReviewRouter(reviews));
 
 // Root endpoint
 app.get('/', (req, res) => {

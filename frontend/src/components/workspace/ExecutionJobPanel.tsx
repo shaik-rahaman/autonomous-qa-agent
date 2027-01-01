@@ -1,6 +1,8 @@
 import { useEnvironments } from '@/hooks/useEnvironments';
 import { ExecutionItem, isExecuting, RunRecord, summarize, useExecution } from '@/hooks/useExecution';
+import { useReviews } from '@/hooks/useReviews';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import { REVIEW_STATUS } from './ReviewView';
 
 const STATUS: Record<ExecutionItem['status'], { label: string; color: string }> = {
   queued: { label: 'Waiting', color: 'text-gray-400' },
@@ -48,6 +50,7 @@ export const ExecutionJobPanel = () => {
   const environment = useEnvironments((state) => state.selected);
   const { job, isStarting, error, start, retryUnfinished, cancel, refresh } = useExecution();
 
+  const openReview = useReviews((state) => state.open);
   const active = isExecuting(job);
   const summary = summarize(job?.items || []);
   const unfinished = summary.failed + summary.cancelled;
@@ -124,9 +127,21 @@ export const ExecutionJobPanel = () => {
                   <>
                     <Run title="Healed copy" run={item.healed} />
                     <p className="mt-1 text-xs text-yellow-400 break-words">
-                      Changed <code>{item.healed.originalSelector}</code> to <code>{item.healed.newSelector}</code>. Check that this is the
-                      right element. The saved script was not changed.
+                      Changed <code>{item.healed.originalSelector}</code> to <code>{item.healed.newSelector}</code>. {' '}
+                      {item.review !== 'approved' && 'The saved script was not changed by this run.'}
                     </p>
+                    {item.reviewId && item.review && (
+                      <p className={`mt-1 text-xs font-bold ${REVIEW_STATUS[item.review].color}`}>
+                        {REVIEW_STATUS[item.review].label}
+                        {' · '}
+                        <button onClick={() => openReview(item.reviewId!)} className="text-blue-400 underline">
+                          {item.review === 'pending' ? 'Review' : 'Details'}
+                        </button>
+                      </p>
+                    )}
+                    {item.healed.status === 'passed' && !item.reviewId && !item.error && (
+                      <p className="mt-1 text-xs text-gray-400">This run is from before reviews existed. Run the test again to review its healing.</p>
+                    )}
                   </>
                 )}
               </li>

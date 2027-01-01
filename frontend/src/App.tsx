@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import { useEnvironments } from '@/hooks/useEnvironments';
+import { useReviews } from '@/hooks/useReviews';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { apiService } from '@/utils/api-client';
 import { MCPStatusIndicator } from '@/components/MCPStatusIndicator';
@@ -247,6 +248,10 @@ export default function App() {
       setExecutionId(response.id);
       appendLog(`[INFO] Execution ID: ${response.id}`);
       appendLog(`[INFO] Test File: ${scriptFileName}`);
+      if (response.reviewId) {
+        appendLog('[HEALING] The healed script is waiting for review under Select Test Cases');
+        void useReviews.getState().load();
+      }
 
       // Start polling for results
       pollExecutionResult(response.id);

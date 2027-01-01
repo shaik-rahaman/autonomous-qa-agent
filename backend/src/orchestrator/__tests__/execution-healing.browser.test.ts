@@ -65,4 +65,7 @@ it('heals a wrong selector on a later page and passes on retry, without a URL fr
   expect(result).toMatchObject({ status: 'passed', healed: true });
   expect(result.healingDetails?.newSelector).toContain('username');
   expect(fs.readFileSync(path.join(dir, file), 'utf-8')).toBe(before);
+  expect(result.original?.copy?.originalCode).toBe(before);
+  expect(result.original?.copy?.healedCode).toContain('username');
+  expect(fs.readdirSync(dir).filter((name) => name.startsWith('temp-healed-') && name.includes(file))).toEqual([]);
 });

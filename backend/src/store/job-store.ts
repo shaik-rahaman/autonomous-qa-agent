@@ -4,6 +4,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { writeFileAtomically } from '../utils/atomic-write';
 import { logger } from '../utils/logger';
 
 export interface StoredJob {
@@ -34,10 +35,7 @@ export class JobStore {
     jobs.set(job.id, job);
     if (this.folder) {
       try {
-        // Written beside the old file and then renamed, so a crash cannot leave half a file
-        const file = this.fileOf(job.id);
-        fs.writeFileSync(`${file}.tmp`, JSON.stringify(job, withoutScripts, 1), { mode: 0o600 });
-        fs.renameSync(`${file}.tmp`, file);
+        writeFileAtomically(this.fileOf(job.id), JSON.stringify(job, withoutScripts, 1), 0o600);
       } catch (error) {
         logger.error(`Job ${job.id} could not be saved to the history`, error instanceof Error ? error.message : error);
       }

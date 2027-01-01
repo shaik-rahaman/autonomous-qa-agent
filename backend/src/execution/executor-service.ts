@@ -42,6 +42,8 @@ export interface ExecutionResult {
   stdout: string;
   stderr: string;
   errors: string[];
+  /** Set when a healed copy was run: the script it was made from, and the copy */
+  healedCopy?: { originalCode: string; healedCode: string };
   lastReachedLocator?: string;  // FIX 4: Populated from execution output for healing
   healingDetails?: {
     originalSelector: string;
@@ -315,6 +317,7 @@ export class ExecutorService {
     logger.info(`▶️ Execution: Starting test execution for ${testFile} (ID: ${executionId})`);
 
     let browser: Browser | null = null;
+    let healedCopyPath: string | undefined;
     try {
       // ===== TASK 1/2/3: Validate Playwright environment before any execution =====
       // Use the repo root discovered in the constructor; do NOT recompute using process.cwd()
@@ -784,7 +787,9 @@ if (!unitPassed) {
             const tmpDir = join(pwAiAgentsDir, 'tests', 'ui', 'generated', 'scripts');
             const healedFileName = `temp-healed-${executionId}-${path.basename(testFile)}`;
             const healedPath = join(tmpDir, healedFileName);
+            healedCopyPath = healedPath;
             fs.writeFileSync(healedPath, healedContent, 'utf-8');
+            result.healedCopy = { originalCode: origContent, healedCode: healedContent };
             logger.info(`📝 Healed test written: ${healedPath}`);
 
             // TASK 1: Read healed file and log preview
@@ -1255,6 +1260,8 @@ if (!unitPassed) {
       result.stderr = error.message;
     } finally {
       // No browser to close - Playwright test runner manages its own lifecycle
+      // The copy was needed for this run only. Its content goes to the review
+      if (healedCopyPath) fs.rmSync(healedCopyPath, { force: true });
       try { logger.info('EXECUTE_TEST_FINALLY', { id: executionId, status: result.status, exitCode: (result as any).exitCode || null }); } catch(e){}
       logger.debug('✓ Execution: Test execution cleanup complete');
     }

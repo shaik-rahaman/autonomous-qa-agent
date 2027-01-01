@@ -4,7 +4,8 @@ import { Environment, EnvironmentName, getRunVariables, getTestData, redactTestD
 import { Failure } from '../execution/failure-classifier';
 import { readRunReport } from '../execution/run-artifacts';
 import { inspectSpec } from '../execution/spec-inspector';
-import { runWithLangChain } from '../orchestrator/langchain.orchestrator';
+import { LangChainOrchestrationResult, runWithLangChain } from '../orchestrator/langchain.orchestrator';
+import { ReviewService } from '../review/review.service';
 import { scriptExecutor } from '../services/script-executor';
 import { JobStore, LOCAL_ACTOR, StoredJob } from '../store/job-store';
 import { logger } from '../utils/logger';
@@ -29,6 +30,8 @@ export interface ExecutionItem {
   original?: RunRecord;
   /** The run of a copy with one locator changed. The saved script is never changed */
   healed?: RunRecord & { originalSelector: string; newSelector: string };
+  /** Review of the healed copy. The status of this item says how the run went, never whether a person approved it */
+  reviewId?: string;
 }
 
 export interface ExecutionJob extends StoredJob {
@@ -45,7 +48,10 @@ export class ExecutionJobs {
   private queue: Promise<void> = Promise.resolve();
   private controllers = new Map<string, AbortController>();
 
-  constructor(private store = new JobStore()) {}
+  constructor(
+    private store = new JobStore(),
+    private reviews = new ReviewService()
+  ) {}
 
   start(keys: string[], environment: Environment): ExecutionJob {
     if (!environment.baseUrl) throw new Error(environment.problem);
@@ -82,14 +88,16 @@ export class ExecutionJobs {
       item.startedAt = now();
       this.store.save(job);
       const data = getTestData(environment.name);
+      let result: LangChainOrchestrationResult | undefined;
       try {
-        await runItem(item, environment, signal);
+        result = await runItem(item, environment, signal);
       } catch (error) {
         item.status = signal.aborted ? 'cancelled' : 'failed';
         item.error = error instanceof Error ? error.message : String(error);
         logger.warn(`${item.key}: ${redactTestData(item.error, data)}`);
       }
       redactItem(item, data);
+      if (result && item.healed?.status === 'passed') this.requestReview(job, item, result);
       item.finishedAt = now();
       this.store.save(job);
     }
@@ -98,9 +106,31 @@ export class ExecutionJobs {
     this.store.save(job);
     this.controllers.delete(job.id);
   }
+
+  private requestReview(job: ExecutionJob, item: ExecutionItem, { original }: LangChainOrchestrationResult): void {
+    try {
+      if (!original?.copy) throw new Error('the healed copy was not kept');
+      item.reviewId = this.reviews.create({
+        fileName: item.fileName!,
+        issueKey: item.key,
+        jobId: job.id,
+        environment: job.environment,
+        originalRunId: original.id,
+        healedRunId: item.healed!.runId,
+        failure: item.original?.failure?.message || '',
+        originalSelector: original.originalSelector,
+        newSelector: original.newSelector,
+        originalCode: original.copy.originalCode,
+        healedCode: original.copy.healedCode,
+      }).id;
+    } catch (error) {
+      item.error = `The healed copy could not be put up for review: ${error instanceof Error ? error.message : error}`;
+      logger.error(`${item.key}: ${item.error}`);
+    }
+  }
 }
 
-async function runItem(item: ExecutionItem, environment: Environment, signal: AbortSignal): Promise<void> {
+async function runItem(item: ExecutionItem, environment: Environment, signal: AbortSignal): Promise<LangChainOrchestrationResult> {
   const fileName = `${item.key}.spec.ts`;
   const startUrl = checkSpec(item, fileName, environment);
   item.fileName = fileName;
@@ -114,7 +144,7 @@ async function runItem(item: ExecutionItem, environment: Environment, signal: Ab
   const passed = result.status === 'passed';
   if (signal.aborted && !passed) {
     item.status = 'cancelled';
-    return;
+    return result;
   }
 
   // The report says what really ran, whatever file was asked for
@@ -136,6 +166,7 @@ async function runItem(item: ExecutionItem, environment: Environment, signal: Ab
     item.original = run;
   }
   item.status = run.status;
+  return result;
 }
 
 /** Refuses a script that is missing, belongs to another test case or would leave the environment. Returns its start address. */

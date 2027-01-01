@@ -32,6 +32,9 @@ flowchart TB
   ORCH -->|locator failure only| HEAL[Self-healing] --> MCP
   HEAL --> Groq
   HEAL -->|retry with healed copy| EXE
+  JOBS -->|healed copy passed| REV["ReviewService<br/>a person approves or rejects"] --> RSTORE[("Reviews<br/>backend/data/reviews")]
+  API --> REV
+  REV -->|approved only| FILES
 ```
 
 ### Folders
@@ -44,7 +47,8 @@ flowchart TB
 | `backend/src/providers/` | `TestManagementProvider` interface and its Jira implementation |
 | `backend/src/agent/` | Generation from typed steps: Gherkin and Playwright code |
 | `backend/src/jobs/` | Background generation and execution for one or more Jira test cases, and the checks on each script |
-| `backend/src/store/` | Job history on disk |
+| `backend/src/store/` | Job history and reviews on disk |
+| `backend/src/review/` | Review of healed scripts: differences, decisions and replacement of the saved script |
 | `backend/src/config/` | Environment, Jira mapping, healing and LLM settings |
 | `backend/src/agents/self-healing/` | Error classification, selector suggestions and healing pipeline |
 | `backend/src/orchestrator/` | Run, heal and retry sequence |
@@ -59,6 +63,7 @@ flowchart TB
 2. **Fetch:** `POST /api/jira/fetch-issue` reads one issue and converts it to numbered steps.
 3. **Generate:** `POST /api/jobs/generate` generates scripts for one or more Jira test cases, in the background. `POST /api/generate-test` still generates one script from typed steps: it creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
 4. **Execute:** `POST /api/jobs/execute` runs the scripts of one or more test cases in STAGE or UAT, in the background. `POST /api/execute` still runs one spec and responds when it has finished. Both use the same run, heal and retry sequence, described below.
+5. **Review:** a person compares the healed copy with the saved script, then approves or rejects it. See [Reviewing healed scripts](#reviewing-healed-scripts).
 
 Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 50 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
 
@@ -120,9 +125,33 @@ Two locator failures are not healed, because healing would change a check:
 - a check in the test uses the same selector as the failed step
 - the ambiguous locator is inside a check
 
-**Healed copies:** healing writes a copy of the script with one selector replaced, named `temp-healed-<run id>-<script name>`, to the generated scripts folder, and runs it once. The saved script is never changed. The copy is not deleted afterwards and is not used in later runs, so the next run of the test case starts from the saved script again.
+**Healed copies:** healing writes a copy of the script with one selector replaced, named `temp-healed-<run id>-<script name>`, to the generated scripts folder, and runs it once. The copy is deleted after that run. Healing never changes the saved script, so the next run starts from the saved script again unless the change was approved.
 
-**Healed results:** when the copy passes, the item has the status `passed` and also records the failed original run, the healed run and both selectors. The UI shows it as "Passed after healing", counts it apart from the passed tests and asks a person to check the element. This is a provisional result, not an approval: there is no way to approve or reject it until Phase 5.
+**Healed results:** when the copy passes, the item has the status `passed` and also records the failed original run, the healed run and both selectors. The UI shows it as "Passed after healing" and counts it apart from the passed tests. The status says only how the run went. Whether a person accepted the change is recorded separately, in a review.
+
+### Reviewing healed scripts
+
+`ReviewService` creates a review when the healed copy of a saved script passes, in an execution job or a single run. Pasted scripts and the Healing Lab get no review, because they have no saved script to update. The review keeps both versions of the script, the failure and the two run IDs.
+
+| Review status | Meaning |
+|---|---|
+| `pending` | Waiting for a person. The saved script is unchanged |
+| `approved` | A person accepted the change, and the saved script was replaced |
+| `rejected` | A person refused the change and gave a reason. The saved script is unchanged |
+| `superseded` | A newer run of the same script was healed, so only the newer review can be decided |
+
+Approving follows these steps:
+
+1. It is refused if the saved script is missing or differs from the version that was healed, so later edits are never overwritten. The test must be run again.
+2. The decision is written to disk. If that fails, the script is not changed.
+3. The saved script is copied to a `.bak` file beside it and replaced with the healed version. If that fails, the review goes back to `pending`.
+4. The replacement is added to the audit trail. If the backend stops before this step, the record is completed after the restart.
+
+An approved script counts as edited, so generating it again backs it up first.
+
+**Audit trail:** each review lists its events with time, actor and comment. A replacement also records the backup name and the checksums of the script before and after it. Decisions are recorded as `local`, and automatic events as `system`. Reviews are stored in `backend/data/reviews/<review id>.json`, which Git ignores, and the app never deletes them.
+
+**Keeping healed copies out of Git:** `.gitignore` excludes `temp-healed-*`, and CI fails if such a file is committed.
 
 ### Job history
 
@@ -136,7 +165,8 @@ Two locator failures are not healed, because healing would change a check:
 | `AgentExecutor`, `GherkinService`, `LLMService`, `CodeValidator` | Remain for generation from typed steps |
 | `runWithLangChain`, `executorService` | Called once per test case by the execution job |
 | `classifyFailure` | Decides whether a failed run may be healed |
-| Healing pipeline and `ErrorClassifier` | Suggest a new selector for a locator failure. Phase 5 will put these suggestions up for review |
+| Healing pipeline and `ErrorClassifier` | Suggest a new selector for a locator failure |
+| `ReviewService` | Records decisions on healed scripts and applies approved ones. Phase 6 will build on it |
 | Existing UI panels, `useTestAgent`, `apiService` | Remain, with the Jira workspace beside them |
 
 ### Dependencies
@@ -196,12 +226,15 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 |---|---|
 | Generation jobs | An accepted script compiles and covers every step, but only running it proves that its selectors work |
 | Healing | If a check does not find its element, it is reported as a failed check, even if its locator is what is wrong |
-| Healing | A healed result needs a person to check it, but that decision cannot be recorded yet. Planned for Phase 5 |
+| Healing | A healed run has the status `passed` even if its review is pending or rejected. Anything that reads results must also read the review |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
-| Healing | A healed selector is not applied to the saved script, and healed copies stay in the generated scripts folder until someone deletes them |
+| Reviews | Every decision is recorded as `local`, because there are no user accounts yet |
+| Reviews | Reviews are plain files on this machine. They record decisions, but are not protected against someone editing the files |
+| Reviews | A review holds the full script, including any credentials written into it, so the files stay out of Git |
+| Reviews | Healed runs from before Phase 5 have no review. Run the test again to get one |
 | Execution | Single runs from Test Input, Execute Script and the Healing Lab still wait on one request, up to 15 minutes |
 | Execution | A job interrupted by a restart is not resumed; its unfinished test cases can be run again |
-| Reports | Full reports of the newest 50 runs are kept. They can contain typed test data, so they stay on this machine and out of Git |
+| Reports | Full reports of the newest 50 runs are kept. They can contain typed test data, so they stay on this machine and out of Git. Links in older reviews stop working when a report is removed |
 | Storage | Results of single runs are held in memory, with a partial copy in `/tmp` |
 | Generation from typed steps | If the page cannot be read, code is generated without page elements, so selectors may be wrong |
 | Generation from typed steps | URLs and credentials are written into generated specs, and steps may be reworded |
@@ -215,7 +248,7 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 | `RUN_BROWSER_TESTS=true npm run test:unit` | Also runs and heals real specs in Chromium against a local page |
 | `RUN_LIVE_TESTS=true npm run test:unit` | Also calls the real LLM and a public website. LLM output varies, so these can fail intermittently |
 
-CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and tests and builds the frontend. `npm test` in `frontend/` runs its unit tests.
+CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and tests and builds the frontend. It also fails if a healed copy is committed. `npm test` in `frontend/` runs its unit tests.
 
 ## Target architecture
 
@@ -247,7 +280,7 @@ flowchart TB
 3. Jobs call the existing services once per test case, so one failure does not stop a batch.
 4. An execution job runs its tests one at a time. Each run has its own output folder.
 5. No mock data. If a page or service cannot be read, the item reports an error.
-6. A healed test is shown apart from passed tests, for a person to check. From Phase 5, its fix is not accepted without a person's approval.
+6. A healed test is shown apart from passed tests. Its fix reaches the saved script only after a person approves it.
 7. Failed assertions are never healed, because they may be real product defects.
 8. The GitHub service refuses to write to `main` and never merges. Pull requests go to the `autonomous-qa-agent` repository.
 9. Secrets stay in environment variables. Files are scanned for credentials before a commit.
@@ -270,12 +303,13 @@ Routes added for the platform. Existing routes keep their paths.
 | `GET /api/jobs/:id` | Progress and result of each test case in a job |
 | `POST /api/jobs/:id/cancel` | Cancel a job |
 | `GET /api/jobs/:id/scripts/:key` | Current script and Gherkin of a test case in a generation job |
+| `GET /api/reviews` | Pending reviews, and the newest 200 decided ones |
+| `GET /api/reviews/:id` | Changed lines, audit trail and report links of a review |
+| `POST /api/reviews/:id/approve` | Approve, and replace the saved script. The comment is optional |
+| `POST /api/reviews/:id/reject` | Reject. A comment is required |
 
 | Planned | Phase | Purpose |
 |---|---|---|
-| `GET /api/reviews` | 5 | Items waiting for review |
-| `POST /api/reviews/:id/approve` | 5 | Approve an item |
-| `POST /api/reviews/:id/reject` | 5 | Reject an item |
 | `POST /api/github/pull-requests` | 6 | Open a PR from approved items |
 
 ### Folder changes
@@ -285,13 +319,13 @@ backend/src/
   providers/     TestManagementProvider interface and Jira provider
   config/        Environment, Jira mapping, healing and LLM settings
   jobs/          Generation and execution jobs
-  store/         Job history. Reviews are added in Phase 5
-  review/        Planned, Phase 5: approval workflow
+  store/         Job history and reviews
+  review/        Review of healed scripts
   github/        Planned, Phase 6: credential scan, GitHub API client and pull requests
 frontend/src/
-  components/workspace/   Selectors, generation, execution and history panels.
-                          Planned: review panel (Phase 5), PR dialog (Phase 6)
-  hooks/                  State of the workspace, environments, jobs and history
+  components/workspace/   Selectors, generation, execution, review and history panels.
+                          Planned, Phase 6: PR dialog
+  hooks/                  State of the workspace, environments, jobs, reviews and history
 ```
 
 No existing folder is moved or renamed.
@@ -304,8 +338,8 @@ No existing folder is moved or renamed.
 | 1 | Done | Foundation: fixes that later phases depend on, and CI |
 | 2 | Done | Jira provider and Project → Application → Module → Test case selection |
 | 3 | Done | Bulk generation from Jira test cases |
-| 4 | Built, in review | STAGE/UAT environments, individual and bulk execution with progress, cancel and retry, job history, and healing of locator failures only |
-| 5 | Planned | Diffs, and human review of healed tests |
+| 4 | Done | STAGE/UAT environments, individual and bulk execution with progress, cancel and retry, job history, and healing of locator failures only |
+| 5 | Built, in review | Human review of healed scripts: differences, approval or rejection, audit trail and clean-up of healed copies |
 | 6 | Planned | GitHub branch, commit and pull request |
 | 7 | Planned | Readiness for multiple users: authentication, roles and audit history |
 

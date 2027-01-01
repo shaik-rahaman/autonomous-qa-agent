@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { readRunReport } from '../../execution/run-artifacts';
 import { runWithLangChain } from '../../orchestrator/langchain.orchestrator';
+import { ReviewService } from '../../review/review.service';
 import { JobStore } from '../../store/job-store';
 import { resolvePwAiAgentsGeneratedDir } from '../../utils/repo-utils';
 import { ExecutionJob, ExecutionJobs } from '../execution-jobs';
@@ -74,16 +75,21 @@ it('records the original and the healed run, and never stores test data', async 
   process.env.STAGE_TEST_DATA_PASSWORD = 'hunter22';
   write('ZZRUN-1');
   const failure = { category: 'locator', message: 'fill("hunter22") failed', canHeal: true };
-  run.mockResolvedValue({ id: 'run-ZZRUN-1.spec.ts', status: 'passed', errors: [], original: { id: 'first', failure, originalSelector: '#a', newSelector: '#b', strategy: 's' } });
+  run.mockResolvedValue({ id: 'run-ZZRUN-1.spec.ts', status: 'passed', errors: [], original: { id: 'first', failure, originalSelector: '#a', newSelector: '#b', strategy: 's', copy: { originalCode: 'old', healedCode: 'new' } } });
   const store = new JobStore();
-  const job = new ExecutionJobs(store).start(['ZZRUN-1'], STAGE);
+  const reviews = new ReviewService();
+  const job = new ExecutionJobs(store, reviews).start(['ZZRUN-1'], STAGE);
   await finish(job);
   expect(job.items[0]).toMatchObject({
     status: 'passed',
     original: { runId: 'first', status: 'failed', failure: { category: 'locator', message: 'fill("[PASSWORD]") failed' } },
     healed: { status: 'passed', originalSelector: '#a', newSelector: '#b' },
   });
-  expect(JSON.stringify(store.list())).not.toContain('hunter22');
+  // The run passed, and that says nothing about approval
+  expect(reviews.list()).toEqual([
+    expect.objectContaining({ id: job.items[0].reviewId, status: 'pending', fileName: 'ZZRUN-1.spec.ts', issueKey: 'ZZRUN-1', jobId: job.id, environment: 'STAGE', originalRunId: 'first', originalCode: 'old', healedCode: 'new' }),
+  ]);
+  expect(JSON.stringify([store.list(), reviews.list()])).not.toContain('hunter22');
 });
 
 it('stops the test in progress and skips the rest when cancelled', async () => {
@@ -96,4 +102,25 @@ it('stops the test in progress and skips the rest when cancelled', async () => {
   expect(await finish(job)).toEqual(['cancelled', 'cancelled']);
   expect(job.status).toBe('cancelled');
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+it('asks for no review when the healed copy failed, and says so when a review cannot be saved', async () => {
+  write('ZZRUN-1');
+  const failure = { category: 'locator', message: 'm', canHeal: true };
+  const original = { id: 'first', failure, originalSelector: '#a', newSelector: '#b', strategy: 's', copy: { originalCode: 'old', healedCode: 'new' } };
+  const reviews = new ReviewService();
+  const create = jest.spyOn(reviews, 'create').mockImplementation(() => {
+    throw new Error('disk full');
+  });
+  run.mockResolvedValueOnce({ id: 'run-ZZRUN-1.spec.ts', status: 'failed', errors: [], failure, original });
+  const jobs = new ExecutionJobs(new JobStore(), reviews);
+  const failed = jobs.start(['ZZRUN-1'], STAGE);
+  expect(await finish(failed)).toEqual(['failed']);
+  expect(create).not.toHaveBeenCalled();
+
+  run.mockResolvedValueOnce({ id: 'run-ZZRUN-1.spec.ts', status: 'passed', errors: [], original });
+  const unsaved = jobs.start(['ZZRUN-1'], STAGE);
+  await finish(unsaved);
+  expect(unsaved.items[0]).toMatchObject({ status: 'passed', error: expect.stringContaining('disk full') });
+  expect(unsaved.items[0].reviewId).toBeUndefined();
 });

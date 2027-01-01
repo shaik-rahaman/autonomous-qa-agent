@@ -11,6 +11,8 @@ export interface JobSummary {
   total: number;
   counts: Record<string, number>;
   healed: number;
+  /** Healed tests that wait for a person */
+  toReview: number;
   keys: string[];
 }
 

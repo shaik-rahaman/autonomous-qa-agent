@@ -32,7 +32,7 @@ export interface LangChainOrchestrationResult extends ExecutionResult {
   /** Why this run failed */
   failure?: Failure;
   /** The run of the original script, when this is the run of a healed copy */
-  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string };
+  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string; copy?: ExecutionResult['healedCopy'] };
 }
 
 /**
@@ -578,6 +578,9 @@ Always follow this sequence:
           overrideSelector: healData.newSelector,
           failedLocator: failedSelector,  // Pass the actual failed locator
         });
+        const { healedCopy, ...retry } = result;
+        result = retry;
+        const reviewed = { ...original, copy: healedCopy };
         const tRetryEnd = Date.now();
         retryTime = tRetryEnd - tRetryStart;
         logger.info(`[Agent Decision] run_test (retry) returned: status=${result.status}`);
@@ -602,7 +605,7 @@ Always follow this sequence:
             ...result,
             healed,
             reused,
-            original,
+            original: reviewed,
             healingDetails: {
               originalSelector: failedSelector,
               newSelector: healData.newSelector,
@@ -632,7 +635,7 @@ Always follow this sequence:
             const retryReport = readRunReport(result.id);
             // Without a report the healed copy never ran, so the original run is the result
             if (retryReport.specs.length === 0) return withoutHealing;
-            return { ...createResult(result, healed, reused), failure: classifyFailure(retryReport, result.errors), original };
+            return { ...createResult(result, healed, reused), failure: classifyFailure(retryReport, result.errors), original: reviewed };
         }
       }
     }

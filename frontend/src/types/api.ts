@@ -39,6 +39,8 @@ export interface TimelineEvent {
 }
 
 export interface ExecuteTestResponse {
+  /** Set when a healed copy of the saved script waits for a person's decision */
+  reviewId?: string;
   id: string;
   testFile: string;
   status: 'running' | 'passed' | 'failed' | 'error';

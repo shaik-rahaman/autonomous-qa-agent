@@ -7,6 +7,7 @@
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { writeFileAtomically } from './atomic-write';
 import { logger } from './logger';
 import { FileMetadata } from '../types';
 import { resolvePwAiAgentsGeneratedDir } from './repo-utils';
@@ -40,10 +41,15 @@ function backUpIfEdited(filePath: string): string[] {
   const [, text, sum] = saved.match(/^([\s\S]*\n)(?:\/\/|#) checksum: (\w+)\n$/) || [];
   if (text !== undefined && checksum(text) === sum) return [];
 
+  const backup = backUp(filePath);
+  logger.warn(`${path.basename(filePath)} was edited. Kept as ${backup}`);
+  return [backup];
+}
+
+function backUp(filePath: string): string {
   const backup = `${filePath}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`;
   fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL);
-  logger.warn(`${path.basename(filePath)} was edited. Kept as ${path.basename(backup)}`);
-  return [path.basename(backup)];
+  return path.basename(backup);
 }
 
 export class FileManager {
@@ -121,6 +127,26 @@ export class FileManager {
       code: fs.readFileSync(scriptPath, 'utf-8'),
       gherkin: fs.existsSync(gherkinPath) ? fs.readFileSync(gherkinPath, 'utf-8') : '',
     };
+  }
+
+  /** The saved script, or undefined when there is none. */
+  static readScript(fileName: string): string | undefined {
+    const filePath = path.join(SCRIPTS_DIR, fileName);
+    if (!isSafeSpecFileName(fileName) || !fs.existsSync(filePath)) return undefined;
+    return fs.readFileSync(filePath, 'utf-8');
+  }
+
+  /**
+   * Replaces a saved script after backing it up, and returns the name of the backup.
+   * Refuses when the script is no longer what the caller expects, so a manual edit is never lost.
+   * The checksum line is left as it is: a later generation then sees an edited file and backs it up too.
+   */
+  static replaceScript(fileName: string, expected: string, replacement: string): string {
+    if (this.readScript(fileName) !== expected) throw new Error('the script was changed in the meantime');
+    const filePath = path.join(SCRIPTS_DIR, fileName);
+    const backup = backUp(filePath);
+    writeFileAtomically(filePath, replacement);
+    return backup;
   }
 
   /**

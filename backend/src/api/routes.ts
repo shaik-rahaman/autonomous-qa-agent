@@ -12,7 +12,8 @@ import path from 'path';
 import fs from 'fs';
 import { createHash } from 'crypto';
 import { runWithLangChain } from '../orchestrator/langchain.orchestrator';
-import { getEnvironment, getRunVariables, isEnvironmentName } from '../config/environments';
+import { getEnvironment, getRunVariables, getTestData, isEnvironmentName, redactTestData } from '../config/environments';
+import { ReviewService } from '../review/review.service';
 import { isHealingEnabled } from '../config/healing';
 import { inspectSpec } from '../execution/spec-inspector';
 import { scriptExecutor, ExecuteScriptRequest, SelfHealingLabRequest } from '../services/script-executor';
@@ -221,6 +222,24 @@ router.post('/execute', async (req: Request, res: Response) => {
     // Store the result in executorService so it can be retrieved later via GET /api/execution/:id
     executorService.saveExecution(result.id, result);
 
+    // A healed copy of a saved script goes to review. Pasted scripts ("temp-") have no saved script to update
+    let reviewId: string | undefined;
+    const reviews = req.app.locals.reviews as ReviewService | undefined;
+    if (result.healed && result.original?.copy && reviews && !fileName.startsWith('temp-')) {
+      const { id, failure, originalSelector, newSelector, copy } = result.original;
+      const data = getTestData(environment?.name);
+      reviewId = reviews.create({
+        fileName,
+        environment: environment?.name,
+        originalRunId: id,
+        healedRunId: result.id,
+        failure: redactTestData(failure.message, data),
+        originalSelector,
+        newSelector,
+        ...copy,
+      }).id;
+    }
+
     logger.success('Test execution completed', {
       id: result.id,
       testFile: result.testFile,
@@ -248,6 +267,7 @@ router.post('/execute', async (req: Request, res: Response) => {
       errors: result.errors,
       reportUrl,
       healingDetails: result.healingDetails,
+      reviewId,
       message: `Test execution completed. Status: ${result.status}${result.healed ? ' (with self-healing)' : ''}${result.reused ? ' (reused fix)' : ''}`,
     });
 

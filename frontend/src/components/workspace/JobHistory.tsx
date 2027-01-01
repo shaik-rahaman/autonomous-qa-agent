@@ -4,11 +4,12 @@ import { isActive, useGeneration } from '@/hooks/useGeneration';
 import { JobSummary, useJobHistory } from '@/hooks/useJobHistory';
 import { useWorkspace } from '@/hooks/useWorkspace';
 
-const describe = ({ type, total, environment, counts, healed, status }: JobSummary) => {
+const describe = ({ type, total, environment, counts, healed, toReview, status }: JobSummary) => {
   const title = `${type === 'generate' ? 'Generated' : 'Ran'} ${total} ${total === 1 ? 'test case' : 'test cases'}${environment ? ` · ${environment}` : ''}`;
   const results = Object.entries(counts).map(
     ([name, count]) => `${count} ${name}${name === 'passed' && healed ? ` (${healed} after healing)` : ''}`
   );
+  if (toReview) results.push(`${toReview} waiting for review`);
   if (status === 'interrupted') results.push('interrupted');
   return { title, results: results.join(', ') };
 };
