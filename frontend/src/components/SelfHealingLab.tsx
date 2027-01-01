@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '@/utils/api-client';
+import { describeHealedPass } from '@/utils/outcome';
 import healingService from '@/services/healingService';
 import { Play, AlertCircle, CheckCircle, Zap, Brain, Save, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -456,7 +457,7 @@ test('OrangeHRM Login & Dashboard', async ({ page }) => {
             <div className="bg-gray-800 rounded p-4 flex items-center justify-between">
               <div>
                 <p className="text-gray-400 text-xs uppercase mb-1">Status</p>
-                <p className="text-white font-bold">{result.status.toUpperCase()}</p>
+                <p className="text-white font-bold">{describeHealedPass(result)?.label || result.status.toUpperCase()}</p>
               </div>
               {getStatusIcon(result.status)}
             </div>

@@ -16,7 +16,7 @@ it('shows the change and offers a decision, with rejection only after a reason',
   const html = render();
   expect(html).toContain('   7 - click #a');
   expect(html).toContain('   7 + click #b');
-  expect(html).toContain('Waiting for review');
+  expect(html).toContain('Awaiting review');
   expect(button(html, 'Approve and replace script')).not.toContain('disabled=""');
   expect(button(html, 'Reject')).toContain('disabled=""');
 });

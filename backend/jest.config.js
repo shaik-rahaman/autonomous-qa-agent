@@ -20,5 +20,7 @@ module.exports = {
     // Unit tests must never call the LLM
     ...(live ? {} : { '^groq-sdk$': '<rootDir>/__mocks__/groq-sdk.js' }),
   },
+  // Fails at once, with the steps to install Chromium, instead of inside each test
+  ...(browser || live ? { globalSetup: '<rootDir>/jest.browser-setup.js' } : {}),
   setupFiles: ['<rootDir>/jest.setup.js'],
 };

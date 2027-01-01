@@ -53,6 +53,11 @@ export class ReviewService {
     return this.store.get(id);
   }
 
+  /** The review of the healed copy that ran under this ID. */
+  findByRun(runId: string): Review | undefined {
+    return this.list().find(({ healedRunId }) => healedRunId === runId);
+  }
+
   /** Why this review cannot be approved now, or undefined. */
   getObstacle(review: Review): string | undefined {
     const saved = FileManager.readScript(review.fileName);

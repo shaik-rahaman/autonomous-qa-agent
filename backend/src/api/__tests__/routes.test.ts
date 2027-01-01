@@ -181,12 +181,13 @@ describe('reviews of healed scripts', () => {
   const removeFiles = () => fs.readdirSync(folder).filter((entry) => entry.startsWith(name)).forEach((entry) => fs.rmSync(path.join(folder, entry)));
   afterEach(removeFiles);
 
+  let runs = 1;
   /** Runs a saved script whose healed copy passes. */
   const heal = async (fileName = name) => {
     fs.writeFileSync(path.join(folder, fileName), before);
     const failure = { category: 'locator' as const, message: 'not found', canHeal: true };
     jest.mocked(runWithLangChain).mockResolvedValue({
-      id: 'r2', status: 'passed', healed: true, errors: [],
+      id: `r${++runs}`, status: 'passed', healed: true, errors: [],
       original: { id: 'r1', failure, originalSelector: '#a', newSelector: '#b', strategy: 's', copy: { originalCode: before, healedCode: after } },
     } as any);
     return (await http.post('/execute', { fileName })).data;

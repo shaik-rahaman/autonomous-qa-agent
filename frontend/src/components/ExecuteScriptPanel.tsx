@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '@/utils/api-client';
+import { describeHealedPass } from '@/utils/outcome';
 import { Play, Copy, AlertCircle, CheckCircle, Clock, Zap, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -307,9 +308,9 @@ test('example test', async ({ page }) => {
               Clear
             </button>
             <span className={`px-3 py-1 rounded-full text-sm font-bold ${
-              result.status === 'passed' ? 'bg-green-900/30 text-green-400' : 'bg-red-900/30 text-red-400'
+              describeHealedPass(result) ? 'bg-gray-800 text-yellow-400' : result.status === 'passed' ? 'bg-green-900/30 text-green-400' : 'bg-red-900/30 text-red-400'
             }`}>
-              {result.status.toUpperCase()}
+              {describeHealedPass(result)?.label || result.status.toUpperCase()}
             </span>
           </div>
 

@@ -13,6 +13,7 @@ import fs from 'fs';
 import { createHash } from 'crypto';
 import { runWithLangChain } from '../orchestrator/langchain.orchestrator';
 import { getEnvironment, getRunVariables, getTestData, isEnvironmentName, redactTestData } from '../config/environments';
+import { getOutcome, getOutcomeLabel } from '../review/outcome';
 import { ReviewService } from '../review/review.service';
 import { isHealingEnabled } from '../config/healing';
 import { inspectSpec } from '../execution/spec-inspector';
@@ -177,6 +178,15 @@ router.get('/tests/map/:fileName', (req: Request, res: Response) => {
   }
 });
 
+/** The review of a run beside its status, which a review never changes. */
+function readReview(req: Request, { id, status, healed }: { id: string; status: string; healed?: boolean }) {
+  const review = (req.app.locals.reviews as ReviewService | undefined)?.findByRun(id);
+  return { reviewId: review?.id, review: review?.status, outcome: getOutcome(status, healed, review?.status) };
+}
+
+const describeStatus = (req: Request, result: { id: string; status: string; healed?: boolean }) =>
+  result.healed ? getOutcomeLabel(readReview(req, result).outcome) : result.status;
+
 /**
  * POST /execute
  * Execute a generated test file with self-healing support
@@ -223,12 +233,11 @@ router.post('/execute', async (req: Request, res: Response) => {
     executorService.saveExecution(result.id, result);
 
     // A healed copy of a saved script goes to review. Pasted scripts ("temp-") have no saved script to update
-    let reviewId: string | undefined;
     const reviews = req.app.locals.reviews as ReviewService | undefined;
     if (result.healed && result.original?.copy && reviews && !fileName.startsWith('temp-')) {
       const { id, failure, originalSelector, newSelector, copy } = result.original;
       const data = getTestData(environment?.name);
-      reviewId = reviews.create({
+      reviews.create({
         fileName,
         environment: environment?.name,
         originalRunId: id,
@@ -237,7 +246,7 @@ router.post('/execute', async (req: Request, res: Response) => {
         originalSelector,
         newSelector,
         ...copy,
-      }).id;
+      });
     }
 
     logger.success('Test execution completed', {
@@ -267,8 +276,8 @@ router.post('/execute', async (req: Request, res: Response) => {
       errors: result.errors,
       reportUrl,
       healingDetails: result.healingDetails,
-      reviewId,
-      message: `Test execution completed. Status: ${result.status}${result.healed ? ' (with self-healing)' : ''}${result.reused ? ' (reused fix)' : ''}`,
+      ...readReview(req, result),
+      message: `Test execution completed. Status: ${describeStatus(req, result)}${result.healed ? ' (with self-healing)' : ''}${result.reused ? ' (reused fix)' : ''}`,
     });
 
     // Log only after response sent
@@ -321,7 +330,8 @@ router.get('/execution/:id', (req: Request, res: Response) => {
         total: result.totalTests,
       },
       errors: result.errors,
-      healed: (result as any).healed,
+      healed: result.healed,
+      ...readReview(req, result),
       reused: (result as any).reused,
       healingDetails: result.healingDetails,
       reportUrl,
@@ -526,6 +536,8 @@ router.get('/executions', (req: Request, res: Response) => {
         id: e.id,
         testFile: e.testFile,
         status: e.status,
+        healed: e.healed,
+        ...readReview(req, e),
         startTime: e.startTime,
         endTime: e.endTime,
         duration: e.duration,
@@ -654,7 +666,8 @@ router.post('/scripts/execute', async (req: Request, res: Response) => {
       reportUrl,
       healingDetails: result.healingDetails,
       savedFileName: fileName,
-      message: `Script execution completed. Status: ${result.status}${result.healed ? ' (with self-healing)' : ''}`,
+      ...readReview(req, result),
+      message: `Script execution completed. Status: ${describeStatus(req, result)}${result.healed ? ' (with self-healing)' : ''}`,
     });
   } catch (error) {
     logger.error('Failed to execute inline script', error);
@@ -1129,6 +1142,7 @@ console.log('[HEALING-LAB] PLAYWRIGHT_ERROR_END');
         env: envStatus,
       },
       savedFileName: fileName,
+      ...readReview(req, result),
       message: `Self-Healing Lab completed. Failure Type: ${failureType}. Healing: ${result.healed ? 'SUCCESS' : 'FAILED'}`,
     });
   } catch (error) {

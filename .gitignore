@@ -12,3 +12,5 @@ backend/data/jobs/
 backend/data/reviews/
 # Copies that self-healing runs. An approved change is made in the saved script instead
 temp-healed-*
+# Scripts kept before they are replaced
+*.bak

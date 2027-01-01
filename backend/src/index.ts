@@ -7,15 +7,14 @@ import express, { Express } from 'express';
 import routes from './api/routes';
 import jiraRoutes from './api/jira-routes';
 import { createJobRouter, historyFolder, reviewFolder } from './api/job-routes';
+import { createReportRouter } from './api/report-routes';
 import { createReviewRouter } from './api/review-routes';
+import { getOutcome, getOutcomeLabel } from './review/outcome';
 import { ReviewService } from './review/review.service';
 import { ReviewStore } from './store/review-store';
 import { executorService } from './execution/executor-service';
 import { logger } from './utils/logger';
 import { initializePlaywrightBrowsers } from './execution/browser-setup';
-import { getRunArtifacts } from './execution/run-artifacts';
-import * as path from 'path';
-import * as fs from 'fs';
 
 const app: Express = express();
 const PORT = process.env.PORT || 3333;
@@ -41,16 +40,10 @@ app.use((req, res, next) => {
   next();
 });
 
-// Report endpoint - serve the Playwright report of one run, including its traces and screenshots
-app.use('/report/:id', (req, res, next) => {
-  const reportDir = getRunArtifacts(req.params.id)?.reportDir;
-  if (!reportDir || !fs.existsSync(path.join(reportDir, 'index.html'))) return next();
-  // The report loads its data with relative links, which need the trailing slash
-  if (req.path === '/' && !req.originalUrl.split('?')[0].endsWith('/')) {
-    return res.redirect(`/report/${req.params.id}/`);
-  }
-  express.static(reportDir)(req, res, next);
-});
+const reviews = new ReviewService(new ReviewStore(reviewFolder()));
+app.locals.reviews = reviews;
+
+app.use('/report', createReportRouter(reviews));
 
 // Shown when a run has no report
 app.get('/report/:id', (req, res) => {
@@ -175,7 +168,7 @@ app.get('/report/:id', (req, res) => {
               ${execution ? `
               <div class="status-row">
                 <span class="label">Test Status</span>
-                <span class="value">${execution.status.toUpperCase()}</span>
+                <span class="value">${getOutcomeLabel(getOutcome(execution.status, execution.healed, reviews.findByRun(id)?.status)).toUpperCase()}</span>
               </div>
               <div class="status-row">
                 <span class="label">Execution Time</span>
@@ -220,8 +213,6 @@ app.get('/report/:id', (req, res) => {
 });
 
 // Routes
-const reviews = new ReviewService(new ReviewStore(reviewFolder()));
-app.locals.reviews = reviews;
 app.use('/api', routes);
 app.use('/api', jiraRoutes);
 app.use('/api', createJobRouter(historyFolder(), reviews));

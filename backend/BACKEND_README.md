@@ -78,6 +78,16 @@ curl -X POST http://localhost:3000/api/generate-test \
 
 ---
 
+## 🧪 Running the Tests
+
+```bash
+npm run test:unit                          # no browser needed
+npx playwright install chromium            # once, here and in ../pw-ai-agents
+RUN_BROWSER_TESTS=true npm run test:unit   # also runs the browser tests
+```
+
+See [ARCHITECTURE.md](../ARCHITECTURE.md#tests) for details.
+
 ## 🔧 Building for Production
 
 ```bash

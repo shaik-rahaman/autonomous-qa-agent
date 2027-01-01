@@ -2,15 +2,7 @@ import { useEnvironments } from '@/hooks/useEnvironments';
 import { ExecutionItem, isExecuting, RunRecord, summarize, useExecution } from '@/hooks/useExecution';
 import { useReviews } from '@/hooks/useReviews';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { REVIEW_STATUS } from './ReviewView';
-
-const STATUS: Record<ExecutionItem['status'], { label: string; color: string }> = {
-  queued: { label: 'Waiting', color: 'text-gray-400' },
-  running: { label: 'Running…', color: 'text-blue-400' },
-  passed: { label: 'Passed', color: 'text-green-400' },
-  failed: { label: 'Failed', color: 'text-red-400' },
-  cancelled: { label: 'Cancelled', color: 'text-gray-400' },
-};
+import { describeCounts, OUTCOME } from '@/utils/outcome';
 
 const FAILURE: Record<NonNullable<RunRecord['failure']>['category'], string> = {
   locator: 'Locator failure: an element was not found or not unique',
@@ -26,7 +18,7 @@ const seconds = ({ startedAt, finishedAt }: ExecutionItem) =>
 const Run = ({ title, run }: { title: string; run: RunRecord }) => (
   <div className="mt-1.5 text-xs text-gray-400">
     <p>
-      {title}: {STATUS[run.status].label.toLowerCase()} ·{' '}
+      {title}: {OUTCOME[run.status].label.toLowerCase()} ·{' '}
       {run.reportUrl ? (
         <a href={run.reportUrl} target="_blank" rel="noreferrer" className="font-bold text-blue-400 underline">Report</a>
       ) : (
@@ -52,15 +44,7 @@ export const ExecutionJobPanel = () => {
 
   const openReview = useReviews((state) => state.open);
   const active = isExecuting(job);
-  const summary = summarize(job?.items || []);
-  const unfinished = summary.failed + summary.cancelled;
-  const results = [
-    `${summary.passed} passed`,
-    summary.healed && `${summary.healed} passed after healing`,
-    summary.failed && `${summary.failed} failed`,
-    summary.cancelled && `${summary.cancelled} cancelled`,
-    summary.waiting && `${summary.waiting} to go`,
-  ].filter(Boolean);
+  const { outcomes, unfinished } = summarize(job?.items || []);
 
   if (selected.length === 0 && !job) return null;
 
@@ -92,7 +76,7 @@ export const ExecutionJobPanel = () => {
                 {job.environment} · {new Date(job.createdAt).toLocaleString()}
               </p>
               <p role="status">
-                {results.join(', ')}
+                {describeCounts(outcomes)}
                 {job.status === 'interrupted' && '. The backend stopped during this run'}
               </p>
             </div>
@@ -115,9 +99,7 @@ export const ExecutionJobPanel = () => {
                   ) : (
                     <span className="font-mono text-xs text-blue-400">{item.key}</span>
                   )}
-                  <span className={item.healed?.status === 'passed' ? 'text-yellow-400' : STATUS[item.status].color}>
-                    {item.healed?.status === 'passed' ? 'Passed after healing' : STATUS[item.status].label}
-                  </span>
+                  <span className={OUTCOME[item.outcome].color}>{OUTCOME[item.outcome].label}</span>
                   <span className="ml-auto text-xs text-gray-400">{seconds(item)}</span>
                 </div>
                 {item.summary && <p className="mt-0.5 text-xs text-gray-300 break-words">{item.summary}</p>}
@@ -131,13 +113,9 @@ export const ExecutionJobPanel = () => {
                       {item.review !== 'approved' && 'The saved script was not changed by this run.'}
                     </p>
                     {item.reviewId && item.review && (
-                      <p className={`mt-1 text-xs font-bold ${REVIEW_STATUS[item.review].color}`}>
-                        {REVIEW_STATUS[item.review].label}
-                        {' · '}
-                        <button onClick={() => openReview(item.reviewId!)} className="text-blue-400 underline">
-                          {item.review === 'pending' ? 'Review' : 'Details'}
-                        </button>
-                      </p>
+                      <button onClick={() => openReview(item.reviewId!)} className="mt-1 text-xs font-bold text-blue-400 underline">
+                        {item.review === 'pending' ? 'Review healing' : 'Review details'}
+                      </button>
                     )}
                     {item.healed.status === 'passed' && !item.reviewId && !item.error && (
                       <p className="mt-1 text-xs text-gray-400">This run is from before reviews existed. Run the test again to review its healing.</p>

@@ -14,10 +14,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: No healed copies are committed
+      - name: No healed copies or backups are committed
         run: |
-          if git ls-files | grep '/temp-healed-'; then
-            echo "Healed copies must not be committed. Approve the healed test in the app instead"
+          if git ls-files | grep -E '(^|/)temp-healed-|\.bak$'; then
+            echo "Healed copies and .bak files must not be committed. Approve healed tests in the app instead"
             exit 1
           fi
       - uses: actions/setup-node@v4

@@ -8,6 +8,7 @@ import { hasReport } from '../execution/run-artifacts';
 import { ExecutionItem, ExecutionJob, ExecutionJobs, RunRecord } from '../jobs/execution-jobs';
 import { GenerationItem, GenerationJob, GenerationJobs } from '../jobs/generation-jobs';
 import { JiraProvider } from '../providers/jira.provider';
+import { getOutcome } from '../review/outcome';
 import { ReviewService } from '../review/review.service';
 import { JobStore, StoredJob } from '../store/job-store';
 import { FileManager } from '../utils/file-manager';
@@ -36,11 +37,16 @@ function toGenerationItem({ result, ...item }: GenerationItem) {
   };
 }
 
+/** What the run status and the review say together. Generated items have neither healing nor a review. */
+function readOutcome(item: ExecutionItem, reviews: ReviewService) {
+  const review = item.reviewId ? reviews.find(item.reviewId)?.status : undefined;
+  return { review, outcome: getOutcome(item.status, item.healed?.status === 'passed', review) };
+}
+
 function toExecutionItem(item: ExecutionItem, reviews: ReviewService) {
   const withReport = <T extends RunRecord>(run?: T) =>
     run && { ...run, reportUrl: hasReport(run.runId) ? `/report/${run.runId}/` : undefined };
-  const review = item.reviewId ? reviews.find(item.reviewId)?.status : undefined;
-  return { ...item, review, original: withReport(item.original), healed: withReport(item.healed) };
+  return { ...item, ...readOutcome(item, reviews), original: withReport(item.original), healed: withReport(item.healed) };
 }
 
 function toProgress(job: Job, reviews: ReviewService) {
@@ -51,10 +57,14 @@ function toProgress(job: Job, reviews: ReviewService) {
 
 function toSummary({ id, type, createdAt, finishedAt, status, environment, items }: StoredJob, reviews: ReviewService) {
   const counts: Record<string, number> = {};
-  for (const item of items) counts[item.status] = (counts[item.status] || 0) + 1;
+  const outcomes: Record<string, number> = {};
+  for (const item of items) {
+    const { outcome } = readOutcome(item as ExecutionItem, reviews);
+    counts[item.status] = (counts[item.status] || 0) + 1;
+    outcomes[outcome] = (outcomes[outcome] || 0) + 1;
+  }
   const healed = items.filter((item) => (item as ExecutionItem).healed?.status === 'passed').length;
-  const toReview = items.filter((item) => reviews.find((item as ExecutionItem).reviewId || '')?.status === 'pending').length;
-  return { id, type, createdAt, finishedAt, status, environment, total: items.length, counts, healed, toReview, keys: items.map((item) => item.key) };
+  return { id, type, createdAt, finishedAt, status, environment, total: items.length, counts, outcomes, healed, keys: items.map((item) => item.key) };
 }
 
 function isWebUrl(value: unknown): value is string {

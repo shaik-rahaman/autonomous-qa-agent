@@ -127,7 +127,7 @@ Two locator failures are not healed, because healing would change a check:
 
 **Healed copies:** healing writes a copy of the script with one selector replaced, named `temp-healed-<run id>-<script name>`, to the generated scripts folder, and runs it once. The copy is deleted after that run. Healing never changes the saved script, so the next run starts from the saved script again unless the change was approved.
 
-**Healed results:** when the copy passes, the item has the status `passed` and also records the failed original run, the healed run and both selectors. The UI shows it as "Passed after healing" and counts it apart from the passed tests. The status says only how the run went. Whether a person accepted the change is recorded separately, in a review.
+**Healed results:** when the copy passes, the item has the status `passed` and also records the failed original run, the healed run and both selectors. The status says only how the run went. Whether a person accepted the change is recorded separately, in a review.
 
 ### Reviewing healed scripts
 
@@ -140,6 +140,18 @@ Two locator failures are not healed, because healing would change a check:
 | `rejected` | A person refused the change and gave a reason. The saved script is unchanged |
 | `superseded` | A newer run of the same script was healed, so only the newer review can be decided |
 
+**Showing both statuses:** the run status and the review status are stored apart, and a review never changes the run status. Job, execution and history responses return `status`, `review` and an `outcome` that combines them. The UI, the history counts and the top of the run's report show the outcome:
+
+| Run status | Review | `outcome` | Shown as |
+|---|---|---|---|
+| `passed` without healing | None | `passed` | Passed |
+| `passed` after healing | `pending` | `passed-awaiting-review` | Passed – Awaiting Review |
+| `passed` after healing | `approved` | `passed-approved` | Passed – Approved |
+| `passed` after healing | `rejected` | `passed-rejected` | Passed – Rejected |
+| `passed` after healing | `superseded` | `passed-superseded` | Passed – Superseded |
+| `passed` after healing | None: a pasted script, the Healing Lab, or a run from before Phase 5 | `passed-not-reviewed` | Passed – Not Reviewed |
+| Any other | None | Same as the run status | Same as the run status |
+
 Approving follows these steps:
 
 1. It is refused if the saved script is missing or differs from the version that was healed, so later edits are never overwritten. The test must be run again.
@@ -151,7 +163,7 @@ An approved script counts as edited, so generating it again backs it up first.
 
 **Audit trail:** each review lists its events with time, actor and comment. A replacement also records the backup name and the checksums of the script before and after it. Decisions are recorded as `local`, and automatic events as `system`. Reviews are stored in `backend/data/reviews/<review id>.json`, which Git ignores, and the app never deletes them.
 
-**Keeping healed copies out of Git:** `.gitignore` excludes `temp-healed-*`, and CI fails if such a file is committed.
+**Keeping healed copies and backups out of Git:** `.gitignore` excludes `temp-healed-*` and `*.bak`, and CI fails if such a file is committed. Backups stay on disk until someone deletes them.
 
 ### Job history
 
@@ -226,7 +238,7 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 |---|---|
 | Generation jobs | An accepted script compiles and covers every step, but only running it proves that its selectors work |
 | Healing | If a check does not find its element, it is reported as a failed check, even if its locator is what is wrong |
-| Healing | A healed run has the status `passed` even if its review is pending or rejected. Anything that reads results must also read the review |
+| Healing | `status` is `passed` for every healed pass, whatever its review says. Anything that reads results should use `outcome` |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Reviews | Every decision is recorded as `local`, because there are no user accounts yet |
 | Reviews | Reviews are plain files on this machine. They record decisions, but are not protected against someone editing the files |
@@ -248,7 +260,16 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 | `RUN_BROWSER_TESTS=true npm run test:unit` | Also runs and heals real specs in Chromium against a local page |
 | `RUN_LIVE_TESTS=true npm run test:unit` | Also calls the real LLM and a public website. LLM output varies, so these can fail intermittently |
 
-CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and tests and builds the frontend. It also fails if a healed copy is committed. `npm test` in `frontend/` runs its unit tests.
+Browser and live tests need Chromium. Install it once, and again after Playwright is updated:
+
+```bash
+(cd backend && npm ci && npx playwright install chromium)
+(cd pw-ai-agents && npm ci && npx playwright install chromium)
+```
+
+On Linux, add `--with-deps`. Each folder has its own Playwright: the backend uses it to read pages, and `pw-ai-agents` to run scripts. While both have the same version, they share one download. To keep the browsers elsewhere, set `PLAYWRIGHT_BROWSERS_PATH` both when installing and when running. `jest.browser-setup.js` starts Chromium before the first test and stops with these steps if it cannot.
+
+CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and tests and builds the frontend. It also fails if a healed copy or a backup is committed. `npm test` in `frontend/` runs its unit tests.
 
 ## Target architecture
 

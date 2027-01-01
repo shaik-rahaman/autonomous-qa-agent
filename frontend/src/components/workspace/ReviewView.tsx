@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { ReviewDetails, ReviewEvent, ReviewStatus } from '@/hooks/useReviews';
 
 export const REVIEW_STATUS: Record<ReviewStatus, { label: string; color: string }> = {
-  pending: { label: 'Waiting for review', color: 'text-yellow-400' },
-  approved: { label: 'Healing approved', color: 'text-green-400' },
-  rejected: { label: 'Healing rejected', color: 'text-red-400' },
-  superseded: { label: 'Replaced by a newer run', color: 'text-gray-400' },
+  pending: { label: 'Awaiting review', color: 'text-yellow-400' },
+  approved: { label: 'Approved', color: 'text-green-400' },
+  rejected: { label: 'Rejected', color: 'text-red-400' },
+  superseded: { label: 'Superseded by a newer run', color: 'text-gray-400' },
 };
 
 const ACTION: Record<ReviewEvent['action'], string> = {

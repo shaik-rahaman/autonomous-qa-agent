@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -54,6 +55,15 @@ it('replaces the script after approval, keeps a backup and records everything', 
   ]);
   expect(fs.readFileSync(path.join(scripts, review.history[2].backup!), 'utf-8')).toBe(ORIGINAL);
   expect(own()).toHaveLength(2);
+});
+
+it('makes backups and healed copies that Git ignores', () => {
+  const { id } = service.create(input);
+  const { backup } = service.approve(id).history[2];
+  for (const name of [backup!, `temp-healed-exec-1-a-${fileName}`]) {
+    // Fails when the file is not ignored
+    expect(execFileSync('git', ['check-ignore', path.join(scripts, name)], { encoding: 'utf-8' })).toContain(name);
+  }
 });
 
 it('leaves the script alone when rejected, and needs a reason', () => {

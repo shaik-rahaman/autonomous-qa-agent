@@ -1,3 +1,4 @@
+import { useHealedPass } from '@/hooks/useHealedPass';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { Maximize2, CheckCircle, XCircle, Clock, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
@@ -8,6 +9,7 @@ interface ReportViewerProps {
 
 export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
   const { reportUrl, executionStatus, executionResults, executionId } = useTestAgent();
+  const healedPass = useHealedPass();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
@@ -66,7 +68,7 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-lg bg-green-600/20 flex items-center justify-center text-green-400 text-xl">✅</div>
                   <div>
-                    <p className="font-bold text-white capitalize">Test Passed</p>
+                    <p className="font-bold text-white capitalize">{healedPass?.label || 'Test Passed'}</p>
                     {executionResults && (
                       <p className="text-sm text-gray-400">
                         {executionResults.passed} passed · {executionResults.failed} failed · {executionResults.skipped} skipped
@@ -95,7 +97,7 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
         <div className="flex-1 overflow-hidden">
           {reportUrl ? (
             <iframe
-              key={`fullscreen-${reportUrl}-${iframeKey}`}
+              key={`fullscreen-${reportUrl}-${iframeKey}-${healedPass?.label}`}
               src={reportUrl}
               className="w-full h-full border-none"
               title="Test Report"
@@ -117,14 +119,14 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
     <div className="flex flex-col h-full w-full min-h-0 overflow-hidden">
       {/* Status Summary */}
       {hasResults && (
-        <div className={`px-6 py-4 border-b-2 flex-shrink-0 overflow-hidden ${executionStatus === 'passed' ? 'bg-green-600/20 border-green-500/50' : 'bg-red-600/20 border-red-500/50'}`}>
+        <div className={`px-6 py-4 border-b-2 flex-shrink-0 overflow-hidden ${healedPass ? 'bg-gray-800 border-gray-600' : executionStatus === 'passed' ? 'bg-green-600/20 border-green-500/50' : 'bg-red-600/20 border-red-500/50'}`}>
           <div className="flex items-center gap-4 w-full">
             <div className={`text-3xl flex-shrink-0 ${executionStatus === 'passed' ? 'text-green-400' : 'text-red-400'}`}>
-              {executionStatus === 'passed' ? '✅' : '❌'}
+              {healedPass ? '🔧' : executionStatus === 'passed' ? '✅' : '❌'}
             </div>
             <div className="flex-1 min-w-0">
-              <p className={`font-bold text-lg break-words ${executionStatus === 'passed' ? 'text-green-400' : 'text-red-400'} uppercase tracking-wider`}>
-                Test {executionStatus}
+              <p className={`font-bold text-lg break-words ${healedPass?.color || (executionStatus === 'passed' ? 'text-green-400' : 'text-red-400')} uppercase tracking-wider`}>
+                {healedPass?.label || `Test ${executionStatus}`}
               </p>
               {executionResults && (
                 <p className="text-sm text-gray-300 mt-1 break-words">
@@ -172,7 +174,7 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
           </div>
         ) : reportUrl ? (
           <iframe
-            key={`${reportUrl}-${iframeKey}`}
+            key={`${reportUrl}-${iframeKey}-${healedPass?.label}`}
             src={reportUrl}
             className="flex-1 w-full h-full border-none bg-white"
             title="Test Report"
@@ -190,7 +192,7 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
             {executionResults && (
               <div className="bg-gray-800 rounded-lg p-4 space-y-1.5 text-xs text-gray-300 flex-shrink-0">
                 <p className="break-words"><span className="text-gray-400">ID:</span> <code className="text-gray-500 break-all text-xs">{executionId}</code></p>
-                <p className="break-words"><span className="text-gray-400">Status:</span> <span className={executionStatus === 'passed' ? 'text-green-400 font-bold' : 'text-red-400 font-bold'}>{executionStatus.toUpperCase()}</span></p>
+                <p className="break-words"><span className="text-gray-400">Status:</span> <span className={`font-bold ${healedPass?.color || (executionStatus === 'passed' ? 'text-green-400' : 'text-red-400')}`}>{healedPass?.label || executionStatus.toUpperCase()}</span></p>
                 <p className="break-words"><span className="text-gray-400">Passed:</span> <span className="text-green-400 font-bold">{executionResults.passed}</span></p>
                 <p className="break-words"><span className="text-gray-400">Failed:</span> <span className="text-red-400 font-bold">{executionResults.failed}</span></p>
                 <p className="break-words"><span className="text-gray-400">Skipped:</span> <span className="text-yellow-400 font-bold">{executionResults.skipped}</span></p>

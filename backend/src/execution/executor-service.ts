@@ -42,6 +42,8 @@ export interface ExecutionResult {
   stdout: string;
   stderr: string;
   errors: string[];
+  /** Whether the result is that of a healed copy */
+  healed?: boolean;
   /** Set when a healed copy was run: the script it was made from, and the copy */
   healedCopy?: { originalCode: string; healedCode: string };
   lastReachedLocator?: string;  // FIX 4: Populated from execution output for healing
