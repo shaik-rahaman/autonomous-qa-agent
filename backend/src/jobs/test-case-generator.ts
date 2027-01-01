@@ -26,7 +26,8 @@ export async function generateTestCase(
   key: string,
   url: string,
   page: DOMResponse,
-  provider: TestManagementProvider
+  provider: TestManagementProvider,
+  baseUrl?: string
 ): Promise<GeneratedTestCase> {
   const testCase = await provider.getTestCase(key);
   if (!testCase) throw new Error(`${key} was not found in Jira`);
@@ -40,7 +41,7 @@ export async function generateTestCase(
   let rejected: { answer: string; problems: string[] } | undefined;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const answer = await writeStepCode({ summary, notes, url, steps, page, rejected });
-    const spec = buildSpec({ key, summary, notes, url, steps, elements: page.elements, blocks: readStepCode(answer) });
+    const spec = buildSpec({ key, summary, notes, url, baseUrl, steps, elements: page.elements, blocks: readStepCode(answer) });
     if (spec.problems.length === 0) {
       const gherkin = buildGherkin(key, summary, steps);
       const { fileName, code, backups } = FileManager.saveCheckedTest(key, spec.code, gherkin);

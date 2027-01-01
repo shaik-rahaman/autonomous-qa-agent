@@ -15,6 +15,8 @@ export interface GenerateTestResponse {
 export interface ExecuteTestRequest {
   fileName: string;
   url?: string;
+  /** Needed by scripts that were generated for an environment */
+  environment?: string;
 }
 
 export interface HealedStep {

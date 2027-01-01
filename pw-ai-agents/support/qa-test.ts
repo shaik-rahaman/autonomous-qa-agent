@@ -11,6 +11,13 @@ export * from 'playwright/test';
 export const test = base.extend<{ recordFailurePage: void }>({
   recordFailurePage: [
     async ({ page }, use, testInfo) => {
+      // Tells a broken application apart from a broken test
+      let httpStatus: number | undefined;
+      page.on('response', (response) => {
+        const request = response.request();
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) httpStatus = response.status();
+      });
+
       await use();
 
       const target = process.env.QA_FAILURE_PAGE_FILE;
@@ -55,7 +62,7 @@ export const test = base.extend<{ recordFailurePage: void }>({
               };
             });
         });
-        fs.writeFileSync(target, JSON.stringify({ url: page.url(), title: await page.title(), elements }));
+        fs.writeFileSync(target, JSON.stringify({ url: page.url(), title: await page.title(), httpStatus, elements }));
       } catch (error) {
         console.warn(`Could not record the failure page: ${error instanceof Error ? error.message : error}`);
       }

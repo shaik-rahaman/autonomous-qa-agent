@@ -12,7 +12,9 @@ import path from 'path';
 import fs from 'fs';
 import { createHash } from 'crypto';
 import { runWithLangChain } from '../orchestrator/langchain.orchestrator';
+import { getEnvironment, getRunVariables, isEnvironmentName } from '../config/environments';
 import { isHealingEnabled } from '../config/healing';
+import { inspectSpec } from '../execution/spec-inspector';
 import { scriptExecutor, ExecuteScriptRequest, SelfHealingLabRequest } from '../services/script-executor';
 
 const router = Router();
@@ -182,7 +184,7 @@ router.post('/execute', async (req: Request, res: Response) => {
   try {
     logger.section('POST /execute');
 
-    const { fileName, url } = req.body;
+    const { fileName, url, environment: environmentName } = req.body;
 
     if (!fileName) {
       logger.warn('Missing fileName in request');
@@ -191,17 +193,30 @@ router.post('/execute', async (req: Request, res: Response) => {
       });
     }
 
+    let testPath: string;
     try {
-      scriptExecutor.resolveGeneratedTestPath(fileName);
+      testPath = scriptExecutor.resolveGeneratedTestPath(fileName);
     } catch {
       return res.status(404).json({ error: `Test file not found: ${fileName}` });
+    }
+
+    // Without an environment, "./login" would open the default address of playwright.config.ts
+    const environment = isEnvironmentName(environmentName) ? getEnvironment(environmentName) : undefined;
+    const needsEnvironment = inspectSpec(fs.readFileSync(testPath, 'utf-8')).urls.some((address) => address.startsWith('./'));
+    if (needsEnvironment && !environment?.baseUrl) {
+      return res.status(400).json({ error: environment?.problem || 'This script runs in STAGE or UAT. Select an environment first' });
     }
 
     logger.info('Execution requested for', fileName);
 
     // Execute the test with self-healing support
     const projectRootPath = path.join(process.cwd(), 'backend');
-    const result = await runWithLangChain({ testFile: fileName, targetUrl: url, projectRoot: projectRootPath });
+    const result = await runWithLangChain({
+      testFile: fileName,
+      targetUrl: url,
+      projectRoot: projectRootPath,
+      variables: environment?.baseUrl ? getRunVariables(environment) : undefined,
+    });
 
     // Store the result in executorService so it can be retrieved later via GET /api/execution/:id
     executorService.saveExecution(result.id, result);

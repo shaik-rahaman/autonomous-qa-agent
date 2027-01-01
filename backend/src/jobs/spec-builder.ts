@@ -4,6 +4,8 @@
  */
 import path from 'path';
 import ts from 'typescript';
+import { toRelativeUrl } from '../config/environments';
+import { mapUrls } from '../execution/spec-inspector';
 import { isCheck, TestStep } from '../jira/test-steps';
 import { DOMElement } from '../types';
 import { resolvePwAiAgentsGeneratedDir } from '../utils/repo-utils';
@@ -13,6 +15,8 @@ export interface SpecInput {
   summary: string;
   notes: string;
   url: string;
+  /** Address of the environment that url belongs to. Addresses inside it are written relative to it */
+  baseUrl?: string;
   steps: TestStep[];
   /** Interactive elements of the page at url */
   elements: DOMElement[];
@@ -39,7 +43,7 @@ const INPUT_METHODS = new Set(['fill', 'type', 'pressSequentially', 'selectOptio
 const LOCATOR_METHODS = new Set(['locator', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId', 'getByTitle', 'getByAltText']);
 
 export function buildSpec(input: SpecInput): SpecResult {
-  const { key, summary, url, steps, blocks } = input;
+  const { key, summary, url, baseUrl, steps, blocks } = input;
   const problems: string[] = [];
   const testData = new Set<string>();
   const unconfirmedSteps: number[] = [];
@@ -63,7 +67,9 @@ export function buildSpec(input: SpecInput): SpecResult {
   const title = (step: TestStep, index: number) =>
     JSON.stringify(`${index + 1}. ${step.kind === 'expected' ? 'Expected result: ' : ''}${step.text}`);
   const body = steps.map((step, index) => {
-    const lines = (blocks.get(index + 1) || '').trim().split('\n');
+    const block = (blocks.get(index + 1) || '').trim();
+    // The same script then runs in every environment
+    const lines = (baseUrl ? mapUrls(block, (address) => toRelativeUrl(address, baseUrl)) : block).split('\n');
     return [`  await test.step(${title(step, index)}, async () => {`, ...lines.map((line) => (line.trim() ? `    ${line}` : '')), '  });'].join('\n');
   });
   const code = [
@@ -86,7 +92,7 @@ function checkBlock(
   block: string,
   step: TestStep,
   number: number,
-  { url, steps, summary, notes, elements }: SpecInput,
+  { url, baseUrl, steps, summary, notes, elements }: SpecInput,
   report: (problem: string) => void,
   testData: Set<string>
 ): boolean {
@@ -103,6 +109,10 @@ function checkBlock(
     if (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression)) report('computed property access is not allowed');
     if (ts.isIfStatement(node) || ts.isConditionalExpression(node) || ts.isTryStatement(node)) {
       report('conditions and try/catch are not allowed, because they hide failures');
+    }
+
+    if (baseUrl && ts.isRegularExpressionLiteral(node) && node.text.replace(/\\/g, '').includes(new URL(baseUrl).host)) {
+      report('patterns must not contain the host name, because it differs between environments');
     }
 
     if (ts.isCallExpression(node)) {

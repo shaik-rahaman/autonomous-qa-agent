@@ -6,7 +6,7 @@ import 'dotenv/config';
 import express, { Express } from 'express';
 import routes from './api/routes';
 import jiraRoutes from './api/jira-routes';
-import jobRoutes from './api/job-routes';
+import { createJobRouter, historyFolder } from './api/job-routes';
 import { executorService } from './execution/executor-service';
 import { logger } from './utils/logger';
 import { initializePlaywrightBrowsers } from './execution/browser-setup';
@@ -219,7 +219,7 @@ app.get('/report/:id', (req, res) => {
 // Routes
 app.use('/api', routes);
 app.use('/api', jiraRoutes);
-app.use('/api', jobRoutes);
+app.use('/api', createJobRouter(historyFolder()));
 
 // Root endpoint
 app.get('/', (req, res) => {

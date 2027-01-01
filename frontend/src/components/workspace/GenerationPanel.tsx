@@ -1,8 +1,10 @@
 import { toast } from 'react-hot-toast';
+import { moveUrl, useEnvironments } from '@/hooks/useEnvironments';
 import { GenerationItem, isActive, useGeneration } from '@/hooks/useGeneration';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { apiService } from '@/utils/api-client';
+import { EnvironmentSelect } from './EnvironmentSelect';
 
 const STATUS: Record<GenerationItem['status'], { label: string; color: string }> = {
   queued: { label: 'Waiting', color: 'text-gray-400' },
@@ -16,6 +18,8 @@ export const GenerationPanel = () => {
   const selected = useWorkspace((state) => state.selected);
   const { job, isStarting, error, start, retryFailed, cancel, refresh } = useGeneration();
   const { testUrl, setTestUrl, setScript, isLoading } = useTestAgent();
+
+  const { environments, selected: environment, select } = useEnvironments();
 
   const active = isActive(job);
   const items = job?.items || [];
@@ -34,10 +38,16 @@ export const GenerationPanel = () => {
     }
   };
 
+  const changeEnvironment = (name: string) => {
+    setTestUrl(moveUrl(testUrl, environments, name));
+    select(name);
+  };
+
   if (selected.length === 0 && !job) return null;
 
   return (
     <div className="flex flex-col gap-3 border-t border-gray-700 pt-4">
+      <EnvironmentSelect onChange={changeEnvironment} />
       <label className="flex flex-col gap-1.5 text-sm font-bold text-white">
         Start page URL
         <input
@@ -50,7 +60,7 @@ export const GenerationPanel = () => {
       </label>
 
       <button
-        onClick={() => start(selected, testUrl)}
+        onClick={() => start(selected, testUrl, environment)}
         disabled={selected.length === 0 || !testUrl.trim() || active || isStarting}
         className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-400 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl"
       >
@@ -119,7 +129,7 @@ export const GenerationPanel = () => {
 
           {testData.length > 0 && (
             <div className="text-xs text-gray-400">
-              <p>Jira does not state these values. Set them in backend/.env and restart the backend before running the scripts:</p>
+              <p>Jira does not state these values. Set them in backend/.env and restart the backend before running the scripts. For a value that differs between environments, use a name such as STAGE_TEST_DATA_… instead:</p>
               <p className="mt-1 font-mono text-gray-300 break-words">{testData.map((name) => `TEST_DATA_${name}`).join(', ')}</p>
             </div>
           )}

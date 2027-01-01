@@ -110,6 +110,19 @@ export class FileManager {
     return { fileName, code: files[0].content, backups };
   }
 
+  /** Reads the files written by saveCheckedTest. */
+  static readCheckedTest(baseName: string): { fileName: string; code: string; gherkin: string } | undefined {
+    const fileName = `${baseName}.spec.ts`;
+    const scriptPath = path.join(SCRIPTS_DIR, fileName);
+    const gherkinPath = path.join(GHERKIN_DIR, `${baseName}.feature`);
+    if (!isSafeSpecFileName(fileName) || !fs.existsSync(scriptPath)) return undefined;
+    return {
+      fileName,
+      code: fs.readFileSync(scriptPath, 'utf-8'),
+      gherkin: fs.existsSync(gherkinPath) ? fs.readFileSync(gherkinPath, 'utf-8') : '',
+    };
+  }
+
   /**
    * Save generated test script (overwrites if exists)
    * CRITICAL: Validates code before saving to ensure it's valid Playwright
