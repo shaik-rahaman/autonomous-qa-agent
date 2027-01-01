@@ -8,6 +8,7 @@ import routes from './api/routes';
 import jiraRoutes from './api/jira-routes';
 import { createGitHubRouter } from './api/github-routes';
 import { createJobRouter, historyFolder, publicationFolder, reviewFolder } from './api/job-routes';
+import { listEnvironments } from './config/environments';
 import { takeGitHubSettings } from './config/github';
 import { PublicationService } from './github/publication.service';
 import { JobStore } from './store/job-store';
@@ -283,6 +284,11 @@ async function startServer() {
     logger.info('  GET  /api/execution/:id - Get execution result');
     logger.info('  GET  /api/execution/:id/logs - Get execution logs');
     logger.info('  GET  /api/executions    - List recent executions');
+
+    // Names the setting that is missing or wrong, never its value
+    for (const { name, problem } of [...listEnvironments(), { name: 'GitHub', problem: gitHub.problem }]) {
+      if (problem) logger.warn(`${name} is not available: ${problem}`);
+    }
 
     // PHASE 1 OPTIMIZATION: Initialize Playwright browsers at startup
     // Avoids 120-second installation check on every test execution

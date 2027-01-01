@@ -260,15 +260,37 @@ interface DOMElement {
 
 ## 📝 Environment Variables (`.env`)
 
-```env
-NODE_ENV=development
-PORT=3000
-LLM_API_KEY=mock_key_for_development
-MCP_SERVER_URL=http://localhost:4000
-LOG_LEVEL=debug
+For a new setup, copy the example and fill in the values. `-n` keeps an existing file:
+
+```bash
+cp -n .env.example .env
 ```
 
-To create pull requests, also set `GITHUB_TOKEN`. See [Publishing to GitHub](../ARCHITECTURE.md#publishing-to-github) for the access it needs. Never commit this file.
+Git ignores `.env`. Never commit it. Restart the backend after every change; it lists at startup which environments and integrations are not available, and why, without showing any value.
+
+### STAGE, UAT and GitHub
+
+| Setting | Value |
+|---|---|
+| `STAGE_BASE_URL`, `UAT_BASE_URL` | Full address of the application, without a username or password. An environment without one cannot be selected |
+| `STAGE_TEST_DATA_USERNAME`, `UAT_TEST_DATA_USERNAME` | Username the tests log in with in that environment |
+| `STAGE_TEST_DATA_PASSWORD`, `UAT_TEST_DATA_PASSWORD` | Its password |
+| `GITHUB_TOKEN` | Fine-grained personal access token |
+
+- **Other test data:** `STAGE_TEST_DATA_<NAME>` is the value of `testData("<NAME>")` in a script. If a test needs a value that is not set, it is not run, and the message names the setting.
+- **Shared test data:** `TEST_DATA_<NAME>` is used by every environment that does not set its own.
+
+### Creating the GitHub token
+
+1. Open [new fine-grained token](https://github.com/settings/personal-access-tokens/new) and choose an expiry date.
+2. Under "Repository access", choose "Only select repositories" and select only `autonomous-qa-agent`.
+3. Under "Permissions", give "Contents" and "Pull requests" **read and write** access.
+4. Add it to `backend/.env` as `GITHUB_TOKEN`, and restart the backend.
+5. In the app, select a test case and choose "Check GitHub access". This creates nothing on GitHub.
+
+The app refuses classic tokens. It cannot see which repositories a token covers, so check step 2 on GitHub.
+
+The other settings are described in `.env.example`. See also [Environments](../ARCHITECTURE.md#environments) and [Publishing to GitHub](../ARCHITECTURE.md#publishing-to-github).
 
 ---
 

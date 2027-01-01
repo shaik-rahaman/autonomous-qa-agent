@@ -53,10 +53,27 @@ export const PublicationEntry = ({ publication }: { publication: Publication }) 
   </li>
 );
 
+/** Checks the token with GitHub. Which repositories it covers can only be seen on GitHub. */
+export const AccessCheck = ({ repository, access, isChecking, onCheck }: { repository: string; access: { isReady: boolean; problem?: string } | null; isChecking: boolean; onCheck: () => void }) => (
+  <div className="text-xs">
+    <button onClick={onCheck} disabled={isChecking} className="text-blue-400 underline disabled:text-gray-400">
+      {isChecking ? 'Checking GitHub access…' : 'Check GitHub access'}
+    </button>
+    <div role="status" className="break-words">
+      {access?.isReady && (
+        <p className="text-green-400">
+          The token can create branches and pull requests in {repository}. GitHub does not tell the app which other repositories it covers, so check there that only this one is selected.
+        </p>
+      )}
+      {access?.problem && <p className="text-yellow-400">{access.problem}</p>}
+    </div>
+  </div>
+);
+
 /** Publishes tested scripts as a pull request, and lists those created so far. */
 export const PullRequestPanel = () => {
   const selected = useWorkspace((state) => state.selected);
-  const { status, publications, preview, excluded, isLoading, isPublishing, error, load, open, toggle, publish, close } = useGitHub();
+  const { status, publications, preview, excluded, isLoading, isPublishing, error, access, isCheckingAccess, load, checkAccess, open, toggle, publish, close } = useGitHub();
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => void load(), [load]);
@@ -85,6 +102,7 @@ export const PullRequestPanel = () => {
           </button>
         )}
         {status?.problem && <p className="break-words text-xs text-yellow-400">{status.problem}</p>}
+        {status?.isReady && <AccessCheck repository={status.repository} access={access} isChecking={isCheckingAccess} onCheck={checkAccess} />}
         {error && !preview && <p role="alert" className="break-words text-red-300">{error}</p>}
         {publications.length > 0 && (
           <details>

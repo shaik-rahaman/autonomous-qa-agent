@@ -376,11 +376,33 @@ describe('access', () => {
     expect(data).toEqual({ repository: 'owner/repo', baseBranch: 'main', isReady: true });
   });
 
+  it('checks the token and its permissions without creating anything', async () => {
+    const check = async () => http.post('/github/check');
+    expect((await check()).data).toEqual({ repository: 'owner/repo', isReady: true });
+
+    github.failures.set('POST /git/refs', { status: 403 });
+    expect((await check()).data).toEqual({ repository: 'owner/repo', isReady: false, problem: 'The token needs read and write access to Contents in owner/repo' });
+    github.failures.set('POST /git/refs', { status: 404 });
+    github.failures.set('POST /pulls', { status: 403 });
+    expect((await check()).data.problem).toContain('Contents and Pull requests');
+
+    github.failures.set('GET /git/ref/heads/main', { status: 401 });
+    expect(await check()).toMatchObject({ status: 502, data: { error: expect.stringMatching(/did not accept the token/) } });
+    github.failures.set('POST /pulls', { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+    expect(await check()).toMatchObject({ status: 502, data: { error: expect.stringMatching(/limiting requests/) } });
+    expect((await http.post('/github/check', {}, { headers: { Origin: 'https://evil.test' } })).status).toBe(403);
+
+    expect([...github.branches.keys()]).toEqual(['main']);
+    expect(github.pulls).toEqual([]);
+    expect(records()).toEqual([]);
+  });
+
   it('says what is missing without a token', async () => {
     await new Promise((resolve) => server.close(resolve));
     await startApp('');
     expect((await http.get('/github')).data).toMatchObject({ isReady: false, problem: 'Set GITHUB_TOKEN' });
     expect((await http.post('/github/preview', { issueKeys: [KEY] })).status).toBe(503);
+    expect(await http.post('/github/check')).toMatchObject({ status: 503, data: { error: 'Set GITHUB_TOKEN' } });
   });
 
   it('refuses other websites and wrong keys', async () => {

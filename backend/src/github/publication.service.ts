@@ -119,6 +119,15 @@ export class PublicationService {
     return { repository: this.settings.repository, baseBranch: BASE_BRANCH, isReady: !!this.client, problem: this.client ? undefined : this.settings.problem };
   }
 
+  /** Asks GitHub whether the token works and has the permissions. Creates nothing */
+  async checkAccess(): Promise<{ repository: string; isReady: boolean; problem?: string }> {
+    const { repository } = this.settings;
+    if (!this.client) throw new PublicationError(this.settings.problem || 'GitHub is not set up', 503);
+    const missing = await this.client.findMissingPermissions();
+    if (missing.length === 0) return { repository, isReady: true };
+    return { repository, isReady: false, problem: `The token needs read and write access to ${missing.join(' and ')} in ${repository}` };
+  }
+
   /** Newest first */
   list(): Publication[] {
     this.reconcile();

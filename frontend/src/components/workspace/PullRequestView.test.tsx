@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { Preview, PreviewItem, Publication } from '@/hooks/useGitHub';
-import { PublicationEntry } from './PullRequestPanel';
+import { AccessCheck, PublicationEntry } from './PullRequestPanel';
 import { PullRequestView } from './PullRequestView';
 
 const good: PreviewItem = {
@@ -45,4 +45,11 @@ it('lists the history of a pull request', () => {
   };
   const html = renderToStaticMarkup(<PublicationEntry publication={publication} />);
   for (const text of ['https://github.test/9', 'abcdef1', 'GEN-1: Passed – Approved · GEN-1.spec.ts', 'Local user', 'Pull request created']) expect(html).toContain(text);
+});
+
+it('says whether the token works, and what only GitHub can show', () => {
+  const show = (access: { isReady: boolean; problem?: string } | null) => renderToStaticMarkup(<AccessCheck repository="o/r" access={access} isChecking={false} onCheck={() => undefined} />);
+  expect(show(null)).toContain('Check GitHub access');
+  expect(show({ isReady: true })).toContain('check there that only this one is selected');
+  expect(show({ isReady: false, problem: 'The token needs read and write access to Contents' })).toContain('access to Contents');
 });

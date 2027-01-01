@@ -89,7 +89,7 @@ Each run writes its report, results and failure page to `pw-ai-agents/runs/<exec
 
 ### Environments
 
-STAGE and UAT are set up in `backend/.env`. Restart the backend after changing it.
+STAGE and UAT are set up in `backend/.env`; `backend/.env.example` lists every setting. Restart the backend after changing it. At startup it logs what is not available, and why, without showing any value.
 
 | Setting | Meaning |
 |---|---|
@@ -180,6 +180,8 @@ An approved script counts as edited, so generating it again backs it up first.
 |---|---|
 | `GITHUB_TOKEN` | The token. Under "Repository access", select only `autonomous-qa-agent`. Under "Permissions", give "Contents" and "Pull requests" read and write access |
 | `GITHUB_REPOSITORY` | Optional, `owner/name`. The default is `shaik-rahaman/autonomous-qa-agent` |
+
+"Check GitHub access" sends GitHub two empty requests that it must reject, and reads from the answers whether the token has both permissions. Nothing is created. GitHub does not tell an app which repositories a fine-grained token covers, so a person has to check that on GitHub.
 
 The backend removes the token from its environment when it starts, so no test process inherits it. Responses, logs, records and error messages never contain it. Classic tokens are refused, because they cannot be limited to one repository.
 
@@ -379,6 +381,7 @@ Routes added for the platform. Existing routes keep their paths.
 | `POST /api/reviews/:id/approve` | Approve, and replace the saved script. The comment is optional |
 | `POST /api/reviews/:id/reject` | Reject. A comment is required |
 | `GET /api/github` | Whether pull requests can be created, without the token |
+| `POST /api/github/check` | Whether GitHub accepts the token and its permissions. Creates nothing |
 | `POST /api/github/preview` | What a pull request for these test cases would contain. Sends nothing |
 | `POST /api/github/pull-requests` | Create the pull request of a confirmed preview |
 | `GET /api/github/pull-requests` | Records of the newest 100 pull requests |
@@ -410,7 +413,7 @@ No existing folder is moved or renamed.
 | 3 | Done | Bulk generation from Jira test cases |
 | 4 | Done | STAGE/UAT environments, individual and bulk execution with progress, cancel and retry, job history, and healing of locator failures only |
 | 5 | Done | Human review of healed scripts: differences, approval or rejection, audit trail and clean-up of healed copies |
-| 6 | Built, in review | Pull requests for tested scripts: preview, confirmation, credential scan, branch, commit, duplicate prevention and audit history |
+| 6 | Done | Pull requests for tested scripts: preview, confirmation, credential scan, branch, commit, duplicate prevention and audit history |
 | 7 | Planned | Readiness for multiple users: authentication, roles and audit history |
 
 Each phase starts only after the previous one is approved.
