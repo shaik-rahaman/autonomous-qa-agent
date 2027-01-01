@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { apiService } from '@/utils/api-client';
-import { hasChanges, useScripts } from './useScripts';
+import { describeProgress, hasChanges, isWaiting, useScripts } from './useScripts';
 
 vi.mock('@/utils/api-client', () => ({ apiService: { get: vi.fn(), post: vi.fn() } }));
 const get = vi.mocked(apiService.get);
@@ -50,4 +50,21 @@ it('says when GitHub cannot be read', async () => {
   get.mockRejectedValue(new Error('GITHUB_TOKEN is not set'));
   await state().loadRepository();
   expect(state()).toMatchObject({ repositoryError: 'GITHUB_TOKEN is not set', isReadingRepository: false });
+});
+
+it('reads the list again when a script finishes or a healing is decided, and while a run goes on', async () => {
+  const item = (status: string) => ({ status });
+  const before = describeProgress([item('running'), item('queued')], 0);
+  expect(describeProgress([item('running'), item('running')], 0)).toBe(before);
+  expect(describeProgress([item('passed'), item('running')], 0)).not.toBe(before);
+  expect(describeProgress([item('running'), item('queued')], 1)).not.toBe(before);
+
+  const listed = { key: 'GEN-1', isRunning: true } as any;
+  expect(isWaiting({ scripts: [listed], repositoryRuns: {} })).toBe(true);
+  expect(isWaiting({ scripts: [{ ...listed, isRunning: false }], repositoryRuns: { a: { jobId: 'j', outcome: 'running' } } })).toBe(true);
+  expect(isWaiting({ scripts: [{ ...listed, isRunning: false }], repositoryRuns: { a: { jobId: 'j', outcome: 'passed' } } })).toBe(false);
+
+  get.mockResolvedValue({ scripts: [{ key: 'GEN-1', publishing: { canPublish: true } }], repositoryRuns: {} } as never);
+  await state().load();
+  expect(state().scripts?.[0].publishing.canPublish).toBe(true);
 });

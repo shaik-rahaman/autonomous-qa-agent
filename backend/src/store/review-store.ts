@@ -30,6 +30,9 @@ export interface Review extends Verifiable {
   failure: string;
   originalSelector: string;
   newSelector: string;
+  /** How the replacement was found, and how closely it matches, from 0 to 1. Unset when nothing was measured */
+  strategy?: string;
+  confidence?: number;
   /** The saved script as it was when it failed, and the copy that passed */
   originalCode: string;
   healedCode: string;

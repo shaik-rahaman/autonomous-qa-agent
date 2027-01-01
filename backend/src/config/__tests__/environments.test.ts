@@ -1,4 +1,4 @@
-import { getEnvironment, getRunVariables, getTestData, redactTestData, toRelativeUrl } from '../environments';
+import { getEnvironment, getRunVariables, getTestData, listEnvironments, redactTestData, toRelativeUrl } from '../environments';
 
 const before = { ...process.env };
 afterEach(() => {
@@ -17,6 +17,17 @@ it.each([undefined, '', 'stage.test', 'file:///etc', 'https://bob:secret@stage.t
   expect(environment.baseUrl).toBeUndefined();
   expect(environment.problem).toContain('UAT_BASE_URL');
   expect(environment.problem).not.toContain('secret');
+});
+
+it('names every setting that is missing, and never a value', () => {
+  for (const name of Object.keys(process.env)) if (/^(STAGE_|UAT_)?TEST_DATA_|_BASE_URL$/.test(name)) delete process.env[name];
+  Object.assign(process.env, { STAGE_BASE_URL: 'https://stage.test', STAGE_TEST_DATA_USERNAME: 'stage-user', STAGE_TEST_DATA_PASSWORD: 'stage-pass', UAT_TEST_DATA_USERNAME: 'uat-user' });
+  const [stage, uat] = listEnvironments();
+  expect(stage).toEqual({ name: 'STAGE', baseUrl: 'https://stage.test/', status: 'ready', missing: [] });
+  expect(uat).toEqual({ name: 'UAT', status: 'not-set-up', problem: expect.any(String), missing: ['UAT_BASE_URL', 'UAT_TEST_DATA_PASSWORD'] });
+  process.env.UAT_BASE_URL = 'https://uat.test';
+  expect(listEnvironments()[1]).toEqual({ name: 'UAT', baseUrl: 'https://uat.test/', status: 'incomplete', missing: ['UAT_TEST_DATA_PASSWORD'] });
+  expect(JSON.stringify(listEnvironments())).not.toMatch(/stage-user|stage-pass|uat-user/);
 });
 
 it.each([

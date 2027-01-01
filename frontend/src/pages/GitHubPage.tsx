@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Card, Empty, formatDate, LINK, Loading, Note, OutcomeStatus, PageHeader, TABLE, Tabs } from '@/components/ui';
 import { AccessCheck, PublicationEntry, PullRequestDialog } from '@/components/workspace/PullRequestPanel';
 import { useGitHub } from '@/hooks/useGitHub';
-import { ScriptSummary, useScripts } from '@/hooks/useScripts';
+import { ScriptSummary, useFreshScripts, useScripts } from '@/hooks/useScripts';
 import { useCan } from '@/hooks/useSession';
 import { RepositoryTable } from './ExecutionPage';
 
@@ -39,12 +39,14 @@ const Scripts = ({ scripts, chosen, canPublish, onChange }: { scripts: ScriptSum
 
 export const GitHubPage = () => {
   const { status, publications, preview, isLoading, isPublishing, error, access, isCheckingAccess, load, checkAccess, open } = useGitHub();
-  const { scripts, error: scriptsError, load: loadScripts, repository, repositoryError, isReadingRepository, loadRepository } = useScripts();
+  const { scripts, error: scriptsError, load: loadScripts, repository, repositoryError, isReadingRepository, repositoryRuns, loadRepository } = useScripts();
   const canPublish = useCan('publish');
   const [tab, setTab] = useState<'scripts' | 'repository' | 'pull-requests'>('scripts');
   const [chosen, setChosen] = useState<string[]>([]);
 
   useEffect(() => void load(), [load]);
+  // A run or a decision changes what can be published, also while this page is open
+  useFreshScripts();
   // Publishing changes which scripts have a pull request
   useEffect(() => void loadScripts(), [loadScripts, publications.length]);
   useEffect(() => {
@@ -78,7 +80,7 @@ export const GitHubPage = () => {
       )}
       {tab === 'repository' && (
         <Card flush title="Scripts in GitHub" text={repository ? `${repository.branch} at ${repository.commit.slice(0, 7)}` : undefined} action={<Button kind="secondary" onClick={loadRepository} disabled={isReadingRepository}>{isReadingRepository ? 'Reading…' : 'Read GitHub again'}</Button>}>
-          {repositoryError ? <div className="p-5"><Note kind="error">{repositoryError}</Note></div> : repository ? <RepositoryTable scripts={repository.scripts} /> : <Loading text="Reading scripts from GitHub…" />}
+          {repositoryError ? <div className="p-5"><Note kind="error">{repositoryError}</Note></div> : repository ? <RepositoryTable scripts={repository.scripts} runs={repositoryRuns} /> : <Loading text="Reading scripts from GitHub…" />}
         </Card>
       )}
       {tab === 'pull-requests' && (

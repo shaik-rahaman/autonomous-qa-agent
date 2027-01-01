@@ -1,5 +1,5 @@
-import { BarChart3, FileCode, GitPullRequest, ListChecks, Moon, PlayCircle, Settings, Sun } from 'lucide-react';
-import { ReactNode } from 'react';
+import { BarChart3, FileCode, GitPullRequest, ListChecks, Moon, PlayCircle, Settings, Sun, Wrench } from 'lucide-react';
+import { ReactNode, useEffect, useRef } from 'react';
 import { AccountMenu } from '@/components/account/AccountMenu';
 import { PageId, toHash } from '@/hooks/useRoute';
 import { Permission, useSession } from '@/hooks/useSession';
@@ -12,6 +12,7 @@ export const PAGES: { id: PageId; label: string; icon: typeof Settings; permissi
   { id: 'test-cases', label: 'Jira & Test Cases', icon: ListChecks, permission: 'view' },
   { id: 'generation', label: 'Script Generation', icon: FileCode, permission: 'view' },
   { id: 'execution', label: 'Test Execution', icon: PlayCircle, permission: 'view' },
+  { id: 'healing', label: 'Self-Healing', icon: Wrench, permission: 'view' },
   { id: 'reports', label: 'Reports', icon: BarChart3, permission: 'view' },
   { id: 'github', label: 'GitHub Integration', icon: GitPullRequest, permission: 'view' },
   { id: 'administration', label: 'Administration', icon: Settings, permission: 'administer' },
@@ -22,7 +23,11 @@ export const AppShell = ({ page, children }: { page: PageId; children: ReactNode
   const { theme, toggle } = useTheme();
   const selected = useWorkspace((state) => state.selected.length);
   const pending = useReviews((state) => state.pending.length);
-  const badges: Partial<Record<PageId, [number, string]>> = { 'test-cases': [selected, 'selected'], reports: [pending, 'awaiting review'] };
+  const badges: Partial<Record<PageId, [number, string]>> = { 'test-cases': [selected, 'selected'], healing: [pending, 'awaiting review'] };
+
+  const nav = useRef<HTMLElement>(null);
+  // On a narrow screen the list scrolls sideways
+  useEffect(() => nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [page]);
 
   return (
     <div className="flex h-screen flex-col md:flex-row">
@@ -31,7 +36,7 @@ export const AppShell = ({ page, children }: { page: PageId; children: ReactNode
           <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-blue-600 text-sm font-bold text-white">QA</span>
           <span className="font-semibold leading-tight text-gray-50">Autonomous QA Agent</span>
         </div>
-        <nav aria-label="Main" className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible">
+        <nav ref={nav} aria-label="Main" className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible">
           {PAGES.filter(({ permission }) => permissions.includes(permission)).map(({ id, label, icon: Icon }) => {
             const [count = 0, meaning = ''] = badges[id] || [];
             return (

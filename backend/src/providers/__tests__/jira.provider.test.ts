@@ -75,6 +75,17 @@ describe('test cases', () => {
     expect(jql()).toBe('project = "GEN" ORDER BY key ASC');
   });
 
+  it('say why one has no steps, which application it belongs to, and where it is', async () => {
+    process.env.JIRA_APPLICATION_FIELD = 'Application';
+    process.env.JIRA_URL = 'https://jira.test/';
+    const withText = (key: string, description: string, application?: object) => ({ ...issue, key, fields: { ...issue.fields, description, customfield_50: application } });
+    jira({ '/field': [select], '/search/jql': { issues: [withText('GEN-1', 'As a user I want to log in', { value: 'Web' }), withText('GEN-2', ''), withText('GEN-3', 'Expected: The page opens'), withText('GEN-4', '1. Open the page')] } });
+    const { testCases } = await provider.listTestCases({ projectKey: 'GEN' });
+    expect(testCases.map(({ problem }) => problem)).toEqual(['The description has no numbered or bulleted steps', 'The description is empty', 'It lists expected results, but no steps to do', undefined]);
+    expect(testCases[0]).toMatchObject({ applications: ['Web'], isReady: false, url: 'https://jira.test/browse/GEN-1' });
+    expect(testCases[3]).toMatchObject({ applications: [], isReady: true });
+  });
+
   it('are read from every page of results', async () => {
     get.mockImplementation(async (_path, { params }) => {
       const page = Number(params.nextPageToken || 0);

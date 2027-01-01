@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, Empty, formatDate, INPUT, LINK, Loading, Note, OutcomeStatus, PageHeader, Pager, Select, Stat, Status, TABLE, Tabs } from '@/components/ui';
-import { ReviewList } from '@/components/workspace/ReviewPanel';
+import { Button, Card, Empty, formatDate, INPUT, LINK, Loading, Note, OutcomeStatus, PageHeader, Pager, Select, Stat, Status, TABLE } from '@/components/ui';
 import { ACTOR, UNVERIFIED } from '@/components/workspace/ReviewView';
 import { duration, RunResults } from '@/components/workspace/RunResults';
 import { ExecutionItem, ExecutionJob, isExecuting, summarize } from '@/hooks/useExecution';
@@ -22,13 +21,13 @@ const STATUS: Record<JobSummary['status'], { label: string; color: string }> = {
 };
 
 /** Execution and review stay separate: a healed pass is never counted as a plain one. */
-export const Totals = ({ outcomes, total, job }: { outcomes: Record<string, number>; total: number; job: Pick<JobSummary, 'createdAt' | 'finishedAt' | 'environment'> }) => {
+export const Totals = ({ outcomes, total, time }: { outcomes: Record<string, number>; total: number; time: string }) => {
   const count = (name: string) => outcomes[name] || 0;
   const healed = Object.entries(outcomes).reduce((sum, [name, value]) => (name.startsWith('passed-') ? sum + value : sum), 0);
   return (
     <div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
       {[
-        { title: 'Execution', stats: [['Scripts', total], ['Passed', count('passed'), 'text-green-400'], ['Passed after healing', healed, 'text-yellow-400'], ['Failed', count('failed'), 'text-red-400'], ['Duration', duration({ startedAt: job.createdAt, finishedAt: job.finishedAt })]] },
+        { title: 'Execution', stats: [['Scripts', total], ['Passed', count('passed'), 'text-green-400'], ['Passed after healing', healed, 'text-yellow-400'], ['Failed', count('failed'), 'text-red-400'], ['Duration', time]] },
         { title: 'Review of healed scripts', stats: [['Pending', count('passed-awaiting-review'), 'text-yellow-400'], ['Approved', count('passed-approved'), 'text-green-400'], ['Rejected', count('passed-rejected'), 'text-red-400']] },
       ].map(({ title, stats }) => (
         <section key={title}>
@@ -85,7 +84,7 @@ const RunPage = ({ id }: { id: string }) => {
     <>
       <p className="-mb-4 text-sm">{back}</p>
       <PageHeader title={`Run in ${job.environment}`} text={`${formatDate(job.createdAt)} · ${job.baseUrl}`}><Status {...STATUS[job.status]} /></PageHeader>
-      <Totals outcomes={outcomes} total={job.items.length} job={job} />
+      <Totals outcomes={outcomes} total={job.items.length} time={duration({ startedAt: job.createdAt, finishedAt: job.finishedAt })} />
       {raw && <p className="text-sm text-gray-400">Playwright's raw count: {raw.passed} passed, {raw.failed} failed. It includes healed copies and does not show approval.</p>}
       <Card flush title="Results by test case and script"><RunResults items={job.items} /></Card>
       {others.length > 0 && (
@@ -120,11 +119,15 @@ const History = () => {
   const found = jobs.filter((job) => job.type === type && (!environment || job.environment === environment) && (!wanted || job.keys.some((key) => key.toLowerCase().includes(wanted))));
   const names = [...new Set(jobs.map((job) => job.environment).filter((name): name is string => !!name))].sort();
   const current = Math.min(page, Math.max(0, Math.ceil(found.length / PAGE_SIZE) - 1));
+  const sums: Record<string, number> = {};
+  for (const job of found) for (const [name, value] of Object.entries(job.outcomes)) sums[name] = (sums[name] || 0) + value;
+  const elapsed = found.reduce((sum, { createdAt, finishedAt }) => sum + (finishedAt ? Date.parse(finishedAt) - Date.parse(createdAt) : 0), 0);
   const count = (job: JobSummary, name: string) => job.outcomes[name] || 0;
 
   return (
     <>
       {error && <Note kind="error">{error}</Note>}
+      {type === 'execute' && found.length > 0 && <Totals outcomes={sums} total={found.reduce((sum, { total }) => sum + total, 0)} time={duration({ startedAt: new Date(0).toISOString(), finishedAt: new Date(elapsed).toISOString() })} />}
       <Card flush>
         <div className="grid gap-4 border-b border-gray-700 p-5 sm:grid-cols-3">
           <Select label="Show" value={type} onChange={(e) => { setType(e.target.value as JobSummary['type']); setPage(0); }}><option value="execute">Test runs</option><option value="generate">Script generations</option></Select>
@@ -138,7 +141,7 @@ const History = () => {
             <div className="overflow-x-auto">
               <table className={TABLE}>
                 <thead>
-                  <tr><th>Started</th><th>Environment</th><th>Scripts</th>{type === 'execute' ? <><th>Passed</th><th>After healing</th><th>Failed</th><th>Awaiting review</th></> : <th>Result</th>}<th>Duration</th><th>By</th><th>Status</th></tr>
+                  <tr><th>Started</th><th>Environment</th><th>Scripts</th>{type === 'execute' ? <><th>Passed</th><th>After healing</th><th>Failed</th><th>In review</th></> : <th>Result</th>}<th>Duration</th><th>By</th><th>Status</th></tr>
                 </thead>
                 <tbody>
                   {found.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((job) => (
@@ -166,28 +169,12 @@ const History = () => {
   );
 };
 
-const Reviews = () => {
-  const { pending, decided, error, current, open } = useReviews();
-  return (
-    <>
-      {error && !current && <Note kind="error">{error}</Note>}
-      <Card flush title="Awaiting review" text="A healed script replaces the saved one only after approval.">
-        {pending.length ? <ReviewList reviews={pending} onOpen={open} /> : <Empty title="Nothing to review" text="Healed scripts appear here after a run." />}
-      </Card>
-      {decided.length > 0 && <Card flush title="Past reviews"><ReviewList reviews={decided} onOpen={open} /></Card>}
-    </>
-  );
-};
-
 export const ReportsPage = ({ param }: { param?: string }) => {
-  const pending = useReviews((state) => state.pending.length);
-  const isReviews = param === 'reviews';
-  if (param && !isReviews) return <RunPage key={param} id={param} />;
+  if (param) return <RunPage key={param} id={param} />;
   return (
     <>
       <PageHeader title="Reports" text="Every run with its results, failures and healings. How a run ended and whether a healing was approved are shown separately." />
-      <Tabs label="Reports" value={isReviews ? 'reviews' : 'runs'} onChange={(tab) => navigate('reports', tab === 'reviews' ? tab : undefined)} tabs={[{ id: 'runs', label: 'Runs' }, { id: 'reviews', label: 'Healing reviews', count: pending }]} />
-      {isReviews ? <Reviews /> : <History />}
+      <History />
     </>
   );
 };

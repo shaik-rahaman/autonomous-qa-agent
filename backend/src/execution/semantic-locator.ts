@@ -120,7 +120,10 @@ const MIN_LEAD = 0.1;
  * Finds the element a failed getBy…() locator means, by its text, on the page the test stopped on.
  * Returns nothing unless one element is clearly the closest, so that a test never goes on with a guess.
  */
-export function findReplacement(failed: string, page: DOMResponse): string | undefined {
+export const findReplacement = (failed: string, page: DOMResponse): string | undefined => rankReplacement(failed, page)?.locator;
+
+/** The same, with how closely the texts match, from 0 to 1. */
+export function rankReplacement(failed: string, page: DOMResponse): { locator: string; score: number } | undefined {
   const call = toCall(failed);
   if (!call) return undefined;
   const method = methodOf(call);
@@ -146,7 +149,8 @@ export function findReplacement(failed: string, page: DOMResponse): string | und
   const [best, next] = ranked;
   if (!best || best.score < MIN_SCORE || (next && best.score - next.score < MIN_LEAD)) return undefined;
   const replacement = preferredLocator(best.element, page.elements);
-  return replacement === undefined || replacement === best.element.selector ? uniqueSelector(best.element, page.elements) : replacement;
+  const locator = replacement === undefined || replacement === best.element.selector ? uniqueSelector(best.element, page.elements) : replacement;
+  return locator === undefined ? undefined : { locator, score: best.score };
 }
 
 const uniqueSelector = ({ selector }: DOMElement, all: DOMElement[]) => (all.filter((other) => other.selector === selector).length === 1 ? selector : undefined);

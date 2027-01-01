@@ -9,6 +9,7 @@ import { AdministrationPage } from '@/pages/AdministrationPage';
 import { ExecutionPage } from '@/pages/ExecutionPage';
 import { GenerationPage } from '@/pages/GenerationPage';
 import { GitHubPage } from '@/pages/GitHubPage';
+import { HealingPage } from '@/pages/HealingPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { TestCasesPage } from '@/pages/TestCasesPage';
 
@@ -16,8 +17,11 @@ import { TestCasesPage } from '@/pages/TestCasesPage';
 export const findPage = (page: string, permissions: Permission[]): PageId => PAGES.find(({ id, permission }) => id === page && permissions.includes(permission))?.id || 'test-cases';
 
 const Page = ({ page, param }: { page: PageId; param?: string }) => {
-  if (page === 'generation') return <GenerationPage />;
+  if (page === 'generation') return <GenerationPage param={param} />;
   if (page === 'execution') return <ExecutionPage />;
+  // Reviews were part of Reports in earlier versions
+  if (page === 'reports' && param === 'reviews') return <HealingPage param={param} />;
+  if (page === 'healing') return <HealingPage param={param} />;
   if (page === 'reports') return <ReportsPage param={param} />;
   if (page === 'github') return <GitHubPage />;
   if (page === 'administration') return <AdministrationPage param={param} />;

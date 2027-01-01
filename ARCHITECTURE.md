@@ -45,7 +45,7 @@ flowchart TB
 
 | Folder | Role |
 |---|---|
-| `frontend/` | React UI with one page per step of the work: Jira & Test Cases, Script Generation, Test Execution, Reports, GitHub Integration and Administration. State is in Zustand |
+| `frontend/` | React UI with one page per step of the work: Jira & Test Cases, Script Generation, Test Execution, Self-Healing, Reports, GitHub Integration and Administration. State is in Zustand |
 | `backend/src/api/` | HTTP routes |
 | `backend/src/auth/` | Accounts, passwords, sessions, roles and the guard in front of every route |
 | `backend/src/audit/` | Activity log |
@@ -294,6 +294,18 @@ Checked read-only against the configured Jira site on 2027-01-01.
 
 `jira/adf.ts` converts the description to text and keeps every list item on its own line. `JiraParser` then turns it into numbered steps and adds the expected result as the last one. For GEN-28 this gives the five steps and the expected result.
 
+### Issues without steps
+
+A script can only be generated from listed steps. In the project GEN this applied to 4 of 30 issues on 2027-01-01:
+
+| Issues | Steps | Why |
+|---|---|---|
+| GEN-27 to GEN-30 | 5 to 7 | The description has a numbered list |
+| GEN-1 to GEN-25 | None | A user story in one sentence ("As a user, I want to …"), with no list |
+| GEN-26 | None | The description is empty |
+
+All 30 are listed, each with its reason. "Prepare" shows the description and takes steps that a person writes. They are copied into the Jira issue by hand, because the app never changes Jira and does not make up steps. They can also be tried without Jira, but such a script cannot be published.
+
 ### Project, Application and Module
 
 | Level | Finding | Mapping |
@@ -322,6 +334,7 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 | Generation jobs | Pages that are only reached by pressing a button, or with a second sign-in step, are not read |
 | Healing | If a check does not find its element, it is reported as a failed check, even if its locator is what is wrong |
 | Healing | `status` is `passed` for every healed pass, whatever its review says. Anything that reads results should use `outcome` |
+| Healing | The confidence is how closely the texts or attributes match. A replacement chosen by the LLM has none, and the page says so |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Reviews | A review holds the full script, including any credentials written into it, so the files stay out of Git |
 | Reviews | Healed runs from before Phase 5 have no review. Run the test again to get one |
@@ -407,14 +420,15 @@ Routes added for the platform. Existing routes keep their paths.
 | `GET /api/jira/projects/:key/applications` | Values of the configured Application field |
 | `GET /api/jira/projects/:key/modules` | Jira components |
 | `GET /api/jira/test-cases` | Issues with their steps counted, filtered by `project`, `application` and `module` |
-| `GET /api/environments` | STAGE and UAT names and addresses, without test data |
+| `GET /api/environments` | STAGE and UAT: address, status (`ready`, `incomplete`, `not-set-up`) and the names of settings that are missing, never a value |
 | `POST /api/jobs/generate` | Generate scripts for one or more test cases |
 | `POST /api/jobs/execute` | Run test cases (`issueKeys`), GitHub scripts (`repositoryPaths`) or both in STAGE or UAT |
 | `GET /api/jobs` | The newest 200 generation and execution jobs, optionally for one `issueKey` |
+| `GET /api/healings` | Scripts that failed at first, with the original and new locator, confidence, retry, result and review. The newest 500 |
 | `GET /api/jobs/:id` | Progress and result of each test case in a job |
 | `POST /api/jobs/:id/cancel` | Cancel a job |
 | `GET /api/jobs/:id/scripts/:key` | Current script and Gherkin of a test case in a generation job |
-| `GET /api/scripts`, `GET /api/scripts/:key` | Scripts on this computer, with their latest result and whether they can be published |
+| `GET /api/scripts`, `GET /api/scripts/:key` | Scripts on this computer, with their latest result and whether they can be published. The list also has the latest result of each GitHub script |
 | `POST /api/scripts/:key` | Save an edit, if it passes the checks |
 | `GET /api/project-context` | What generated scripts reuse from the Playwright project |
 | `GET /api/repository/scripts`, `GET /api/repository/script` | Scripts on the base branch in GitHub |
@@ -469,6 +483,6 @@ No existing folder is moved or renamed.
 | 5 | Done | Human review of healed scripts: differences, approval or rejection, audit trail and clean-up of healed copies |
 | 6 | Done | Pull requests for tested scripts: preview, confirmation, credential scan, branch, commit, duplicate prevention and audit history |
 | 7 | Built, in review | Accounts, sessions, roles, reviewer identity, activity log and signed records |
-| 8 | Built, in review | Multi-page UI, all issues of a project, editing of scripts, project-aware generation, inspection behind the sign-in, scripts from GitHub, healing of `getBy…()` locators, run details and comparison |
+| 8 | Built, in review | Multi-page UI, all issues of a project, editing of scripts, project-aware generation, inspection behind the sign-in, scripts from GitHub, healing of `getBy…()` locators, run details and comparison, healing history, preparation of issues without steps |
 
 Each phase starts only after the previous one is approved.

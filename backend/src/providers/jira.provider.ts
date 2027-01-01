@@ -49,8 +49,8 @@ export class JiraProvider implements TestManagementProvider {
 
   async listTestCases({ projectKey, application, module }: TestCaseFilter): Promise<TestCaseList> {
     const conditions = [testCasesIn(projectKey)];
+    const field = await resolveApplicationField();
     if (application) {
-      const field = await resolveApplicationField();
       if (!field) throw new JiraApiError('Application is not configured. Set JIRA_APPLICATION_FIELD in backend/.env', 400);
       conditions.push(`${clause(field)} = ${quote(application)}`);
     }
@@ -63,10 +63,10 @@ export class JiraProvider implements TestManagementProvider {
       'components',
       'issuetype',
       'description',
-      ...[getAcceptanceCriteriaField()].filter((field): field is string => !!field),
+      ...[getAcceptanceCriteriaField(), field?.id].filter((id): id is string => !!id),
     ]);
     return {
-      testCases: issues.slice(0, MAX_TEST_CASES).map(toTestCase),
+      testCases: issues.slice(0, MAX_TEST_CASES).map((issue) => toTestCase(issue, field)),
       truncated: issues.length > MAX_TEST_CASES,
     };
   }
@@ -113,19 +113,30 @@ function fieldValues(value: unknown): string[] {
     .filter((item): item is string => typeof item === 'string' && item !== '');
 }
 
-function toTestCase(issue: JiraIssue): TestCaseSummary {
+function toTestCase(issue: JiraIssue, application?: JiraField): TestCaseSummary {
   const fields = issue.fields as any;
   const content = JiraMapper.extractRawContent(issue);
   const { steps } = readTestSteps(content);
+  const isReady = steps.some((step) => step.kind === 'action');
+  const site = process.env.JIRA_URL?.replace(/\/+$/, '');
   return {
     key: issue.key,
     summary: issue.summary,
     status: fields?.status?.name,
     priority: fields?.priority?.name,
+    applications: application ? fieldValues(fields?.[application.id]) : [],
     modules: (fields?.components || []).map((component: { name: string }) => component.name),
     type: fields?.issuetype?.name,
     description: content === issue.summary ? '' : content.slice(0, MAX_DESCRIPTION),
     stepCount: steps.length,
-    isReady: steps.some((step) => step.kind === 'action'),
+    isReady,
+    problem: isReady ? undefined : explainMissingSteps(issue, content, steps.length),
+    url: site && `${site}/browse/${issue.key}`,
   };
+}
+
+function explainMissingSteps(issue: JiraIssue, content: string, expectedResults: number): string {
+  if (!content.trim() || content === issue.summary) return 'The description is empty';
+  if (expectedResults > 0) return 'It lists expected results, but no steps to do';
+  return 'The description has no numbered or bulleted steps';
 }

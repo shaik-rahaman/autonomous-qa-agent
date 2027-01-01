@@ -3,9 +3,10 @@ import { LINK, Loading, Note, OutcomeStatus } from '@/components/ui';
 import { ExecutionItem, RunRecord } from '@/hooks/useExecution';
 import { useLoad } from '@/hooks/useLoad';
 import { useReviews } from '@/hooks/useReviews';
+import { describeConfidence, describeStrategy } from '@/utils/healing';
 import { DiffView } from './DiffView';
 
-const FAILURE: Record<NonNullable<RunRecord['failure']>['category'], string> = {
+export const FAILURE: Record<NonNullable<RunRecord['failure']>['category'], string> = {
   locator: 'Locator failure: an element was not found or not unique',
   assertion: 'Failed check: a possible application defect. It was not healed',
   application: 'Application problem: the page did not respond or blocked the action',
@@ -97,6 +98,7 @@ const Healing = ({ item }: { item: ExecutionItem }) => {
       <dl className="grid gap-x-4 gap-y-1 text-gray-300 sm:grid-cols-[9rem_1fr] [&_code]:break-all [&_dt]:text-gray-400">
         <dt>Original locator</dt><dd><code>{healed.originalSelector}</code></dd>
         <dt>Replacement</dt><dd><code>{healed.newSelector}</code></dd>
+        <dt>Confidence</dt><dd>{describeConfidence(healed.confidence)}{healed.strategy && ` · ${describeStrategy(healed.strategy)}`}</dd>
       </dl>
       <Run title="Retry" run={healed} />
       {item.healedDiff && <details className="text-gray-300"><summary className="cursor-pointer">Original and healed script</summary><DiffView diff={item.healedDiff} /></details>}

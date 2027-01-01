@@ -65,6 +65,7 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
   // A confirmation is for one preview only
   const [confirmedId, setConfirmedId] = useState<string>();
   const isBusy = isLoading || isPublishing;
+  const files = preview.items.filter(({ problem }) => !problem).flatMap((item) => item.files);
   const count = preview.items.filter(({ problem }) => !problem).length;
   const isConfirmed = !!preview.id && confirmedId === preview.id;
 
@@ -73,10 +74,12 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
       <div className="flex items-start gap-4">
         <div className="min-w-0">
           <h2 id="pull-request-title" className="text-lg font-bold text-gray-50">New pull request</h2>
-          <p className="break-words text-gray-400">
-            {preview.repository} · into {preview.baseBranch}
-            {preview.branch && <> · from <code>{preview.branch}</code></>}
-          </p>
+          <dl className="mt-2 grid grid-cols-[8rem_1fr] gap-x-4 gap-y-1 break-words [&_dt]:text-gray-400">
+            <dt>Repository</dt><dd>{preview.repository}</dd>
+            {preview.branch && <><dt>Feature branch</dt><dd><code>{preview.branch}</code></dd></>}
+            <dt>Target branch</dt><dd><code>{preview.baseBranch}</code>, only through the pull request</dd>
+            {files.length > 0 && <><dt>Credentials</dt><dd>{files.some(({ secrets }) => secrets.length) ? <span className="text-red-300">Found, see below</span> : `None found in ${files.length} ${files.length === 1 ? 'file' : 'files'}`}</dd></>}
+          </dl>
         </div>
         <button onClick={onClose} disabled={isPublishing} className="ml-auto font-bold text-gray-300 underline">Close</button>
       </div>

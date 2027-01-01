@@ -34,7 +34,7 @@ export interface LangChainOrchestrationResult extends ExecutionResult {
   /** Why this run failed */
   failure?: Failure;
   /** The run of the original script, when this is the run of a healed copy */
-  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string; copy?: ExecutionResult['healedCopy'] };
+  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string; confidence?: number; copy?: ExecutionResult['healedCopy'] };
 }
 
 /**
@@ -506,7 +506,7 @@ Always follow this sequence:
       if (semantic) {
         const fix = await healSemanticLocator(semantic, failurePage, /strict mode violation/.test(failure.message));
         if (!fix) return notHealed("no element on the page clearly stands for it");
-        healData = { fixed: true, newSelector: fix.locator, action: fix.strategy };
+        healData = { fixed: true, newSelector: fix.locator, action: fix.strategy, confidence: fix.confidence };
       } else if (fastPathCandidate && fastPathCandidate.selector) {
         healData = { fixed: true, newSelector: fastPathCandidate.selector, action: 'fast_path', confidence: fastPathCandidate.confidence };
         logger.info('[ORCHESTRATOR] FastPath success - skipping MCP/LLM');
@@ -588,6 +588,7 @@ Always follow this sequence:
           originalSelector: failedSelector,
           newSelector: healData.newSelector,
           strategy: healData.action || 'automatic_healing',
+          confidence: typeof healData.confidence === 'number' ? healData.confidence : undefined,
         };
         const tRetryStart = Date.now();
         result = await executorService.executeTest(testFile, { 

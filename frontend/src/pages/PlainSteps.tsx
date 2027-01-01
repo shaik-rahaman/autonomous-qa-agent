@@ -226,7 +226,7 @@ export const PlainSteps = () => {
       appendLog(`[INFO] Execution ID: ${response.id}`);
       appendLog(`[INFO] Test File: ${scriptFileName}`);
       if (response.reviewId) {
-        appendLog('[HEALING] The healed script is awaiting review under Reports');
+        appendLog('[HEALING] The healed script is awaiting review under Self-Healing');
         void useReviews.getState().load();
       }
 

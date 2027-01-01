@@ -188,6 +188,7 @@ describe('roles', () => {
     ['GET', '/api/debug/env', {}, ['ada']],
     ['GET', '/api/jobs', {}, ['ada', 'quinn', 'rita']],
     ['GET', '/api/reviews', {}, ['ada', 'quinn', 'rita']],
+    ['GET', '/api/healings', {}, ['ada', 'quinn', 'rita']],
     ['GET', '/report/x', {}, ['ada', 'quinn', 'rita']],
   ];
 
@@ -339,6 +340,7 @@ it('lists scripts of the repository, and runs them by path only', async () => {
   github.push('main', { 'pw-ai-agents/tests/ui/a.spec.ts': 'test("A", async ({ page }) => { await page.goto("./"); });' });
   const http = await as('quinn');
   expect((await http.get('/api/repository/scripts')).data.scripts).toMatchObject([{ path: 'pw-ai-agents/tests/ui/a.spec.ts', titles: ['A'] }]);
+  expect((await http.get('/api/scripts')).data.repositoryRuns).toEqual({});
   for (const repositoryPaths of [['../../etc/passwd'], ['pw-ai-agents/tests/../../x.spec.ts'], 'x', [1]]) {
     expect((await http.post('/api/jobs/execute', { repositoryPaths, environment: 'STAGE' })).status).toBe(400);
   }

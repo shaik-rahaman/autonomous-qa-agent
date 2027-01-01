@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { apiService } from '@/utils/api-client';
-import { useWorkspace } from './useWorkspace';
+import { keepSelection, useWorkspace } from './useWorkspace';
 
 vi.mock('@/utils/api-client', () => ({ apiService: { get: vi.fn() } }));
 
@@ -94,4 +94,23 @@ it('shows an error and no test cases when Jira fails', async () => {
   get.mockRejectedValue(new Error('Jira authentication failed'));
   await state().selectProject('GEN');
   expect(state()).toMatchObject({ error: 'Jira authentication failed', testCases: [], isLoading: false });
+});
+
+it('stays cleared after a reload, and after Jira is read again', async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('window', { sessionStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) } });
+  api(project('GEN', ['GEN-1', 'GEN-2']));
+  keepSelection('quinn');
+  await state().selectProject('GEN');
+  state().toggleAll();
+  expect(JSON.parse(saved.get('qa-selection')!).selected).toEqual(['GEN-1', 'GEN-2']);
+  state().clear();
+  await state().reload();
+  expect(state().selected).toEqual([]);
+  const stored = saved.get('qa-selection')!;
+  useWorkspace.setState(initial, true);
+  saved.set('qa-selection', stored);
+  keepSelection('quinn');
+  expect(state()).toMatchObject({ projectKey: 'GEN', selected: [], titles: {} });
+  vi.unstubAllGlobals();
 });

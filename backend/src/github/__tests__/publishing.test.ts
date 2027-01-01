@@ -166,7 +166,17 @@ describe('what may be published', () => {
     expect(await problemOf()).toMatch(/has not been run/);
     ran();
     save(KEY, code(KEY, '#new'));
-    expect(await problemOf()).toMatch(/current version.*has not been run/);
+    expect(await problemOf()).toMatch(/current version.*has not been run.*The pass on \d{4}-\d\d-\d\d was of an earlier version\. Run it again/);
+    jobs.list()[0].unverified = true;
+    expect(await problemOf()).toMatch(/earlier version, from a run without a signed record/);
+  });
+
+  it('a script that had no run is ready as soon as its exact version passes, and not when a GitHub script with its name does', async () => {
+    save();
+    ran(KEY, 'passed', { source: 'repository' });
+    expect(await problemOf()).toMatch(/has not been run\. Run it first/);
+    ran();
+    expect(await preview()).toMatchObject({ id: expect.any(String), items: [{ outcome: 'passed', evidence: { environment: 'STAGE', runId: 'exec-1-zzgh1' } }] });
   });
 
   it('nothing from a run that does not say which version it tested', async () => {

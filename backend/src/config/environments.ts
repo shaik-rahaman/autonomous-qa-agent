@@ -33,7 +33,26 @@ export function getEnvironment(name: EnvironmentName): Environment {
   }
 }
 
-export const listEnvironments = (): Environment[] => ENVIRONMENT_NAMES.map(getEnvironment);
+/** Most applications start with a sign-in, which needs these */
+const SIGN_IN_DATA = ['USERNAME', 'PASSWORD'];
+
+export interface EnvironmentStatus extends Environment {
+  /** "incomplete" can run scripts that do not sign in. A script that needs a missing value is refused before it runs */
+  status: 'ready' | 'incomplete' | 'not-set-up';
+  /** Names of settings without a value. Never a value */
+  missing: string[];
+}
+
+export const listEnvironments = (): EnvironmentStatus[] =>
+  ENVIRONMENT_NAMES.map((name) => {
+    const environment = getEnvironment(name);
+    const data = getTestData(name);
+    const missing = [
+      ...(process.env[`${name}_BASE_URL`]?.trim() ? [] : [`${name}_BASE_URL`]),
+      ...SIGN_IN_DATA.filter((key) => !data[key]?.trim()).map((key) => `${name}_TEST_DATA_${key}`),
+    ];
+    return { ...environment, status: !environment.baseUrl ? 'not-set-up' : missing.length ? 'incomplete' : 'ready', missing };
+  });
 
 /** The address relative to baseUrl, such as "./login", or undefined when it is outside baseUrl. */
 export function toRelativeUrl(address: string, baseUrl: string): string | undefined {

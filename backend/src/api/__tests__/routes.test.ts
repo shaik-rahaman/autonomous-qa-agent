@@ -128,7 +128,7 @@ describe('environments and execution jobs', () => {
 
   it('lists environments without test data', async () => {
     const { data } = await http.get('/environments');
-    expect(data.environments).toEqual([{ name: 'STAGE', baseUrl: 'https://stage.test/' }, { name: 'UAT', problem: expect.stringContaining('UAT_BASE_URL') }]);
+    expect(data.environments).toEqual([expect.objectContaining({ name: 'STAGE', baseUrl: 'https://stage.test/' }), { name: 'UAT', status: 'not-set-up', problem: expect.stringContaining('UAT_BASE_URL'), missing: expect.arrayContaining(['UAT_BASE_URL']) }]);
     expect(JSON.stringify(data)).not.toContain('hunter22');
   });
 

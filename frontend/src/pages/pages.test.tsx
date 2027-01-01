@@ -1,14 +1,18 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { explainEnvironment } from '@/components/workspace/EnvironmentField';
+import { countSteps } from '@/components/workspace/PrepareDialog';
 import { RunResults } from '@/components/workspace/RunResults';
 import { readRoute, toHash } from '@/hooks/useRoute';
 import { useScripts } from '@/hooks/useScripts';
 import { useSession } from '@/hooks/useSession';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { compareRuns } from '@/utils/compare-runs';
 import { ExecutionPage } from './ExecutionPage';
 import { GitHubPage } from './GitHubPage';
 import { Totals } from './ReportsPage';
-import { filterTestCases } from './TestCasesPage';
+import { HealingTable, HealingTotals } from './HealingPage';
+import { filterTestCases, TestCasesPage } from './TestCasesPage';
 
 vi.mock('@/utils/api-client', () => ({ apiService: { get: vi.fn(), post: vi.fn() } }));
 // Server rendering reads the initial state of a store, so the tests give it the current one
@@ -60,7 +64,7 @@ it('lets only publishable scripts be chosen', () => {
 });
 
 it('counts healed passes apart from plain ones', () => {
-  const html = renderToStaticMarkup(<Totals total={6} job={{ createdAt: '2027-01-01T10:00:00Z', finishedAt: '2027-01-01T10:01:30Z' }} outcomes={{ passed: 1, failed: 2, 'passed-awaiting-review': 2, 'passed-rejected': 1 }} />);
+  const html = renderToStaticMarkup(<Totals total={6} time="1 min 30 s" outcomes={{ passed: 1, failed: 2, 'passed-awaiting-review': 2, 'passed-rejected': 1 }} />);
   const value = (label: string) => html.match(new RegExp(`>${label}</dt><dd[^>]*>([^<]*)<`))?.[1];
   expect(['Scripts', 'Passed', 'Passed after healing', 'Failed', 'Pending', 'Approved', 'Rejected', 'Duration'].map(value)).toEqual(['6', '1', '3', '2', '2', '0', '1', '1 min 30 s']);
 });
@@ -82,4 +86,59 @@ it('compares two runs script by script', () => {
 it('reads and writes addresses', () => {
   expect(readRoute(toHash('reports', 'a/b'))).toEqual({ page: 'reports', param: 'a/b' });
   expect(readRoute('')).toEqual({ page: '', param: undefined });
+});
+
+it('clears every checkbox and the count, on this page of the list and the others', () => {
+  const testCases = Array.from({ length: 30 }, (_, i) => ({ key: `GEN-${i + 1}`, summary: 'S', modules: [], isReady: i !== 1, problem: i === 1 ? 'The description is empty' : undefined }));
+  const ready = testCases.filter(({ isReady }) => isReady).map(({ key }) => key);
+  useWorkspace.setState({ projectKey: 'GEN', testCases });
+  const html = () => renderToStaticMarkup(<TestCasesPage />);
+  const checked = () => html().match(/<input[^>]*type="checkbox"[^>]*checked=""/g)?.length || 0;
+  useWorkspace.getState().toggleAll(ready);
+  expect(html()).toContain('29 selected');
+  // The 25 rows of the first page, which are all ready, and the box for all of them
+  expect(checked()).toBe(26);
+  useWorkspace.getState().clear();
+  expect(html()).toContain('0 selected');
+  expect(checked()).toBe(0);
+  useWorkspace.getState().toggle('GEN-30');
+  expect([html().includes('1 selected'), checked()]).toEqual([true, 0]);
+  useWorkspace.getState().clear();
+  expect(useWorkspace.getState()).toMatchObject({ selected: [], titles: {} });
+  useWorkspace.getState().toggleAll(ready);
+  expect(checked()).toBe(26);
+  useWorkspace.getState().clear();
+});
+
+it('shows an issue without steps, why, and how to prepare it', () => {
+  useWorkspace.setState({ projectKey: 'GEN', testCases: [{ key: 'GEN-2', summary: 'Search', modules: [], isReady: false, problem: 'The description is empty', url: 'https://jira.test/browse/GEN-2' }] });
+  const html = renderToStaticMarkup(<TestCasesPage />);
+  expect(html).toMatch(/href="https:\/\/jira\.test\/browse\/GEN-2".*No steps.*The description is empty.*aria-label="Prepare GEN-2"/s);
+});
+
+it('counts the steps of a draft, without expected results', () => {
+  expect(countSteps('1. Open\n2) Type\n- Save\n\nExpected: Saved\n- Expected result: Shown\nNote')).toBe(3);
+  expect(countSteps('As a user I want to search')).toBe(0);
+});
+
+it('shows what healing did, and never a made-up confidence', () => {
+  const entry = { jobId: 'j', environment: 'STAGE', category: 'locator', retries: 1, result: 'passed', outcome: 'passed-awaiting-review', reviewId: 'r', originalSelector: '#old', newSelector: '#new' } as const;
+  const healings = [
+    { ...entry, key: 'GEN-1', strategy: 'closest_match', confidence: 0.86 },
+    { ...entry, key: 'GEN-2', strategy: 'llm_match', outcome: 'passed-approved' },
+    { key: 'GEN-3', jobId: 'j', category: 'assertion', retries: 0, outcome: 'failed' } as const,
+  ];
+  const rows = renderToStaticMarkup(<HealingTable healings={healings} onReview={() => {}} />).split('<tr>').slice(2);
+  expect(rows[0]).toMatch(/#old.*#new.*86% match.*Awaiting Review.*Review healing/s);
+  expect(rows[1]).toMatch(/Not measured · Chosen by the language model.*Approved/s);
+  expect(rows[2]).toMatch(/possible application defect.*Not healed.*Failed/s);
+  const totals = renderToStaticMarkup(<HealingTotals data={{ withoutHealing: 4, healings }} />);
+  expect([...totals.matchAll(/<dd[^>]*>(\d+)</g)].map(([, value]) => value)).toEqual(['4', '2', '1', '1', '0', '1']);
+});
+
+it('names the settings an environment needs', () => {
+  expect(explainEnvironment({ name: 'STAGE', baseUrl: 'https://s.test/', status: 'ready', missing: [] })).toBeUndefined();
+  expect(explainEnvironment({ name: 'UAT', problem: 'x', status: 'not-set-up', missing: ['UAT_BASE_URL', 'UAT_TEST_DATA_USERNAME'] })).toBe('Set UAT_BASE_URL, UAT_TEST_DATA_USERNAME in backend/.env, then restart the backend');
+  expect(explainEnvironment({ name: 'UAT', baseUrl: 'https://u.test/', status: 'incomplete', missing: ['UAT_TEST_DATA_PASSWORD'] })).toMatch(/^Scripts that sign in cannot run yet.*UAT_TEST_DATA_PASSWORD/);
+  expect(explainEnvironment({ name: 'UAT', problem: 'UAT_BASE_URL must be a full http or https address', status: 'not-set-up', missing: [] })).toBe('UAT_BASE_URL must be a full http or https address');
 });

@@ -131,9 +131,11 @@ See the [backend setup guide](backend/BACKEND_README.md#-environment-variables-e
 
 ## Dashboard
 
-One page per step: Jira & Test Cases, Script Generation, Test Execution, Reports, GitHub Integration and Administration.
+One page per step: Jira & Test Cases, Script Generation, Test Execution, Self-Healing, Reports, GitHub Integration and Administration.
 
 ![Test Execution](screenshots/dashboard.png)
+
+![Self-Healing with the original and the new locator](screenshots/healing.png)
 
 ![A run with a healed and approved script](screenshots/report.png)
 

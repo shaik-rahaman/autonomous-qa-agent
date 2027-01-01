@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Empty, INPUT, LINK, Loading, Note, PageHeader, Pager, Select, TABLE } from '@/components/ui';
+import { InputHTMLAttributes, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Card, Empty, INPUT, LINK, Loading, Note, PageHeader, Pager, Select, Status, TABLE } from '@/components/ui';
+import { PrepareDialog } from '@/components/workspace/PrepareDialog';
 import { navigate } from '@/hooks/useRoute';
 import { useCan } from '@/hooks/useSession';
 import { TestCase, useWorkspace } from '@/hooks/useWorkspace';
@@ -24,13 +25,22 @@ export const filterTestCases = (testCases: TestCase[], { text, status, readiness
   return [...found.filter(({ isReady }) => isReady), ...found.filter(({ isReady }) => !isReady)];
 };
 
-const Row = ({ testCase, isSelected, onToggle }: { testCase: TestCase; isSelected: boolean; onToggle: () => void }) => {
-  const { key, summary, description, modules, type, priority, status, stepCount = 0, isReady } = testCase;
+/** Shows a dash when only some are selected. */
+const SelectAll = ({ isSome, ...props }: { isSome: boolean } & InputHTMLAttributes<HTMLInputElement>) => {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (box.current) box.current.indeterminate = isSome;
+  }, [isSome]);
+  return <input ref={box} type="checkbox" {...props} className="h-4 w-4 accent-blue-600" />;
+};
+
+const Row = ({ testCase, isSelected, onToggle, onPrepare }: { testCase: TestCase; isSelected: boolean; onToggle: () => void; onPrepare: () => void }) => {
+  const { key, summary, description, applications = [], modules, url, problem, type, priority, status, stepCount = 0, isReady } = testCase;
   const isLong = (description || '').length > 140;
   return (
     <tr className={isSelected ? 'bg-blue-600/10' : ''}>
       <td><input type="checkbox" aria-label={`Select ${key}`} checked={isSelected} disabled={!isReady} onChange={onToggle} className="mt-0.5 h-4 w-4 accent-blue-600" /></td>
-      <td className="whitespace-nowrap font-mono text-xs leading-5 text-gray-200">{key}</td>
+      <td className="whitespace-nowrap font-mono text-xs leading-5 text-gray-200">{url ? <a href={url} target="_blank" rel="noreferrer" className={LINK}>{key}</a> : key}</td>
       <td className="min-w-72">
         <p className="font-medium text-gray-50">{summary}</p>
         {isLong ? (
@@ -39,11 +49,16 @@ const Row = ({ testCase, isSelected, onToggle }: { testCase: TestCase; isSelecte
           description && <p className="mt-1 whitespace-pre-wrap text-xs text-gray-400">{description}</p>
         )}
       </td>
+      <td>{applications.join(', ') || <span className="text-gray-500">None</span>}</td>
       <td>{modules.join(', ') || <span className="text-gray-500">None</span>}</td>
       <td>{type || '–'}</td>
       <td>{priority || '–'}</td>
       <td className="whitespace-nowrap">{status || '–'}</td>
-      <td className="whitespace-nowrap tabular-nums">{isReady ? stepCount : <span className="text-yellow-400">No steps</span>}</td>
+      <td className="min-w-40">
+        {isReady ? <Status label={`${stepCount} ${stepCount === 1 ? 'step' : 'steps'}`} color="text-green-400" /> : (
+          <><Status label="No steps" color="text-yellow-400" /><p className="text-xs text-gray-400">{problem}</p><button type="button" onClick={onPrepare} aria-label={`Prepare ${key}`} className={`${LINK} text-xs`}>Prepare</button></>
+        )}
+      </td>
     </tr>
   );
 };
@@ -54,6 +69,7 @@ export const TestCasesPage = () => {
   const canRun = useCan('run-tests');
   const [filter, setFilter] = useState<Filter>({ text: '', status: '', readiness: 'all' });
   const [page, setPage] = useState(0);
+  const [preparing, setPreparing] = useState<TestCase>();
 
   const { loadProjects, selectProject } = workspace;
   useEffect(() => {
@@ -75,6 +91,7 @@ export const TestCasesPage = () => {
   const withoutSteps = testCases.filter(({ isReady }) => !isReady).length;
   const statuses = [...new Set(testCases.map(({ status }) => status).filter((status): status is string => !!status))].sort();
   const current = Math.min(page, Math.max(0, Math.ceil(found.length / PAGE_SIZE) - 1));
+  const site = testCases.find(({ url }) => url)?.url;
   const isAll = ready.length > 0 && ready.every((key) => selected.includes(key));
 
   return (
@@ -85,6 +102,11 @@ export const TestCasesPage = () => {
       </PageHeader>
 
       <Card>
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span className="text-gray-400">Jira connection</span>
+          {error && projects.length === 0 ? <Status label="Not connected" color="text-red-400" /> : projects.length ? <Status label="Connected" color="text-green-400" /> : <Status label={isLoading ? 'Connecting…' : 'No projects found'} color="text-gray-400" />}
+          {projects.length > 0 && <span className="text-gray-400">{site && `${new URL(site).host} · `}{projects.length} {projects.length === 1 ? 'project' : 'projects'}</span>}
+        </div>
         <div className="grid gap-5 sm:grid-cols-3">
           <Select label="Project" value={projectKey} onChange={(e) => { setPage(0); void selectProject(e.target.value); }}>
             <option value="">Choose a project</option>
@@ -133,9 +155,10 @@ export const TestCasesPage = () => {
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-sm text-gray-400">
             <p role="status"><span className="font-semibold text-gray-50">{selected.length} selected</span> · {found.length} of {testCases.length} issues shown</p>
-            {selected.length > 0 && <button type="button" onClick={workspace.clear} className={LINK}>Clear selection</button>}
+            <button type="button" onClick={workspace.clear} disabled={selected.length === 0} className={LINK}>Clear selection</button>
+            {testCases.length > 0 && <span className="ml-auto">{testCases.length - withoutSteps} ready · {withoutSteps} without steps</span>}
           </div>
-          {withoutSteps > 0 && <p className="px-5 pb-3 text-sm text-gray-400">{withoutSteps} {withoutSteps === 1 ? 'issue has' : 'issues have'} no test steps and cannot be selected. Add a numbered or bulleted list of steps to the Jira description to automate {withoutSteps === 1 ? 'it' : 'them'}.</p>}
+          {withoutSteps > 0 && <p className="px-5 pb-3 text-sm text-gray-400">{withoutSteps} {withoutSteps === 1 ? 'issue has' : 'issues have'} no test steps yet, so a script cannot be written from {withoutSteps === 1 ? 'it' : 'them'}. Choose “Prepare” to add them.</p>}
           {truncated && <div className="px-5 pb-3"><Note kind="warning">This project has more issues than can be listed. Choose a module to see the rest.</Note></div>}
           {isLoading ? (
             <Loading text="Reading test cases from Jira…" />
@@ -147,13 +170,13 @@ export const TestCasesPage = () => {
                 <table className={TABLE}>
                   <thead>
                     <tr>
-                      <th><input type="checkbox" aria-label={`Select all ${ready.length} test cases found`} checked={isAll} disabled={ready.length === 0} onChange={() => workspace.toggleAll(ready)} className="h-4 w-4 accent-blue-600" /></th>
-                      <th>Issue</th><th>Title and description</th><th>Module</th><th>Type</th><th>Priority</th><th>Status</th><th>Steps</th>
+                      <th><SelectAll aria-label={`Select all ${ready.length} test cases found`} isSome={!isAll && ready.some((key) => selected.includes(key))} checked={isAll} disabled={ready.length === 0} onChange={() => workspace.toggleAll(ready)} /></th>
+                      <th>Issue</th><th>Title and description</th><th>Application</th><th>Module</th><th>Type</th><th>Priority</th><th>Status</th><th>Steps</th>
                     </tr>
                   </thead>
                   <tbody>
                     {found.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((testCase) => (
-                      <Row key={testCase.key} testCase={testCase} isSelected={selected.includes(testCase.key)} onToggle={() => workspace.toggle(testCase.key)} />
+                      <Row key={testCase.key} testCase={testCase} isSelected={selected.includes(testCase.key)} onToggle={() => workspace.toggle(testCase.key)} onPrepare={() => setPreparing(testCase)} />
                     ))}
                   </tbody>
                 </table>
@@ -163,6 +186,7 @@ export const TestCasesPage = () => {
           )}
         </Card>
       )}
+      <PrepareDialog testCase={preparing} canRun={canRun} onClose={() => setPreparing(undefined)} />
     </>
   );
 };

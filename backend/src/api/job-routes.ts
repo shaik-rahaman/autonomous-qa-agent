@@ -19,6 +19,7 @@ import { resolveRepoRootFrom } from '../utils/repo-utils';
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
 const MAX_TEST_CASES = 500;
 const LISTED_JOBS = 200;
+const LISTED_HEALINGS = 500;
 
 type Job = GenerationJob | ExecutionJob;
 
@@ -134,6 +135,28 @@ export function createJobRouter(store = new JobStore(), reviews = new ReviewServ
     const { issueKey } = req.query;
     const jobs = store.list().filter((job) => !issueKey || job.items.some((item) => item.key === issueKey));
     res.json({ jobs: jobs.slice(0, LISTED_JOBS).map((job) => toSummary(job, reviews)) });
+  });
+
+  /** GET /healings - every script that failed at first, newest first, with what healing did about it */
+  router.get('/healings', (_req: Request, res: Response) => {
+    const jobs = store.list().filter((job): job is ExecutionJob => job.type === 'execute');
+    const withoutHealing = jobs.reduce((sum, { items }) => sum + items.filter((item) => item.status === 'passed' && !item.healed).length, 0);
+    const healings = jobs.flatMap((job) =>
+      job.items.filter((item) => item.original?.status === 'failed').map((item) => {
+        const { category, message = '' } = item.original!.failure || {};
+        const { originalSelector, newSelector, strategy, confidence, status } = item.healed || {};
+        return {
+          key: item.key, source: item.source, summary: item.summary, jobId: job.id, environment: job.environment, unverified: job.unverified, at: item.finishedAt,
+          category: category || 'unknown', originalSelector, newSelector, strategy, confidence, result: status,
+          retries: item.healed ? 1 : 0,
+          /** Why the retry failed as well */
+          retryCategory: item.healed?.failure?.category,
+          reason: message.match(/^Not healed, because (.*)$/m)?.[1],
+          reviewId: item.reviewId, ...readOutcome(item, reviews),
+        };
+      })
+    );
+    res.json({ withoutHealing, healings: healings.slice(0, LISTED_HEALINGS) });
   });
 
   /** GET /jobs/:id */

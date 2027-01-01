@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'react-hot-toast';
-import { Button, Card, Empty, formatDate, INPUT, LINK, Loading, Note, OutcomeStatus, PageHeader, Select, Status, Tabs } from '@/components/ui';
+import { Button, Card, Empty, formatDate, INPUT, LINK, Loading, Note, OutcomeStatus, PageHeader, Status, Tabs } from '@/components/ui';
+import { EnvironmentNotes, EnvironmentSelect } from '@/components/workspace/EnvironmentField';
 import { moveUrl, useEnvironments } from '@/hooks/useEnvironments';
 import { GenerationItem, isActive, useGeneration } from '@/hooks/useGeneration';
 import { useLoad } from '@/hooks/useLoad';
 import { navigate } from '@/hooks/useRoute';
-import { hasChanges, ScriptSummary, useScripts } from '@/hooks/useScripts';
+import { hasChanges, ScriptSummary, useFreshScripts, useScripts } from '@/hooks/useScripts';
 import { useCan } from '@/hooks/useSession';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { useWorkspace } from '@/hooks/useWorkspace';
@@ -75,10 +76,10 @@ const Settings = ({ keys }: { keys: string[] }) => {
   return (
     <Card>
       <div className="grid items-start gap-5 md:grid-cols-[14rem_1fr_auto]">
-        <Select label="Environment" value={environment} onChange={(e) => { setTestUrl(moveUrl(testUrl, environments, e.target.value)); select(e.target.value); }} hint={base && `Base URL: ${base}`}>
-          <option value="">Choose an environment</option>
-          {environments.map(({ name, baseUrl }) => <option key={name} value={name} disabled={!baseUrl}>{name}{!baseUrl && ' (not set up)'}</option>)}
-        </Select>
+        <div>
+          <EnvironmentSelect environments={environments} value={environment} onChange={(name) => { setTestUrl(moveUrl(testUrl, environments, name)); select(name); }} />
+          {base && <p className="mt-1.5 break-all text-xs text-gray-400">Base URL: {base}</p>}
+        </div>
         <label className="flex flex-col gap-1.5 text-sm font-medium text-gray-200">
           Start page
           <input type="url" value={testUrl} onChange={(e) => setTestUrl(e.target.value)} placeholder="Filled in from the environment" className={INPUT} />
@@ -88,7 +89,7 @@ const Settings = ({ keys }: { keys: string[] }) => {
           {active || isStarting ? 'Generating…' : `${existing.length ? 'Regenerate' : 'Generate'} ${keys.length} ${keys.length === 1 ? 'script' : 'scripts'}`}
         </Button>
       </div>
-      {environments.filter(({ problem }) => problem).map(({ name, problem }) => <p key={name} className="mt-3 text-xs text-gray-400">{name}: {problem}</p>)}
+      <EnvironmentNotes environments={environments} />
       {(error || startError) && <div className="mt-4"><Note kind="error">{error || startError} {active && <button type="button" onClick={refresh} className={LINK}>Check again</button>}</Note></div>}
     </Card>
   );
@@ -170,6 +171,7 @@ const FromJira = () => {
 
   const items = job?.items || [];
   const done = items.filter(({ status }) => status === 'generated').length;
+  useFreshScripts();
   useEffect(() => void load(), [load, job?.id, done]);
 
   const keys = [...new Set([...selected, ...items.map(({ key }) => key)])];
@@ -228,15 +230,15 @@ const FromJira = () => {
   );
 };
 
-export const GenerationPage = () => {
+export const GenerationPage = ({ param }: { param?: string }) => {
   const canRun = useCan('run-tests');
-  const [tab, setTab] = useState<'jira' | 'plain'>('jira');
+  const tab = param === 'steps' ? 'plain' : 'jira';
   return (
     <>
       <PageHeader title="Script Generation" text="Turns the steps of each Jira test case into a Gherkin file and a Playwright script, using the real page and the conventions of your project.">
         <Button onClick={() => navigate('execution')}>Go to test execution</Button>
       </PageHeader>
-      {canRun && <Tabs label="Source" value={tab} onChange={setTab} tabs={[{ id: 'jira', label: 'From Jira test cases' }, { id: 'plain', label: 'From written steps' }]} />}
+      {canRun && <Tabs label="Source" value={tab} onChange={(id) => navigate('generation', id === 'plain' ? 'steps' : undefined)} tabs={[{ id: 'jira', label: 'From Jira test cases' }, { id: 'plain', label: 'From written steps' }]} />}
       {tab === 'jira' || !canRun ? <FromJira /> : <PlainSteps />}
     </>
   );

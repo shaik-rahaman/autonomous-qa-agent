@@ -40,7 +40,7 @@ export interface ExecutionItem {
   /** The run of the script as saved */
   original?: RunRecord;
   /** The run of a copy with one locator changed. The saved script is never changed */
-  healed?: RunRecord & { originalSelector: string; newSelector: string };
+  healed?: RunRecord & { originalSelector: string; newSelector: string; strategy?: string; confidence?: number };
   /** Review of the healed copy. The status of this item says how the run went, never whether a person approved it */
   reviewId?: string;
   /** What healing changed in the copy of a repository script, which has no review */
@@ -146,6 +146,8 @@ export class ExecutionJobs {
         failure: item.original?.failure?.message || '',
         originalSelector: original.originalSelector,
         newSelector: original.newSelector,
+        strategy: original.strategy,
+        confidence: original.confidence,
         originalCode: original.copy.originalCode,
         healedCode: original.copy.healedCode,
       }).id;
@@ -203,9 +205,9 @@ async function runItem(item: ExecutionItem, environment: Environment, signal: Ab
     failure: passed ? undefined : toRecord(result.failure, result.errors),
   };
   if (result.original) {
-    const { id, failure, originalSelector, newSelector } = result.original;
+    const { id, failure, originalSelector, newSelector, strategy, confidence } = result.original;
     item.original = { runId: id, status: 'failed', failure: toRecord(failure, []) };
-    item.healed = { ...run, originalSelector, newSelector };
+    item.healed = { ...run, originalSelector, newSelector, strategy, confidence };
   } else {
     item.original = run;
   }

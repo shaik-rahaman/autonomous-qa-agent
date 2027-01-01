@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ReviewDetails, ReviewEvent, ReviewStatus } from '@/hooks/useReviews';
+import { describeConfidence, describeStrategy } from '@/utils/healing';
 import { DiffView } from './DiffView';
 
 export const REVIEW_STATUS: Record<ReviewStatus, { label: string; color: string }> = {
@@ -66,6 +67,7 @@ export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onC
 
       <section>
         <h3 className="font-bold text-gray-50">Change to the saved script</h3>
+        <p className="mb-2 text-gray-400">Confidence: {describeConfidence(review.confidence)}{review.strategy && ` · ${describeStrategy(review.strategy)}`}</p>
         <DiffView diff={review.diff} />
       </section>
 

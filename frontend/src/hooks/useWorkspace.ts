@@ -11,12 +11,16 @@ export interface TestCase {
   summary: string;
   status?: string;
   priority?: string;
+  applications?: string[];
   modules: string[];
   type?: string;
   description?: string;
   stepCount?: number;
   /** Has steps, so a script can be generated */
   isReady?: boolean;
+  /** Why it is not ready */
+  problem?: string;
+  url?: string;
 }
 
 interface WorkspaceState {

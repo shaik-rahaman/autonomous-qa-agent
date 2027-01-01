@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-export type PageId = 'test-cases' | 'generation' | 'execution' | 'reports' | 'github' | 'administration';
+export type PageId = 'test-cases' | 'generation' | 'execution' | 'healing' | 'reports' | 'github' | 'administration';
 
 /** "#/reports/<id>". The address survives a reload, and the back button works. */
 export const readRoute = (hash: string): { page: string; param?: string } => {

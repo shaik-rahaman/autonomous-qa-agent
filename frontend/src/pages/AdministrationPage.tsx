@@ -3,8 +3,10 @@ import { ExecuteScriptPanel } from '@/components/ExecuteScriptPanel';
 import { SelfHealingLab } from '@/components/SelfHealingLab';
 import { ActivityView, UsersPanel } from '@/components/account/AdministrationPanel';
 import { Button, Card, Loading, Note, PageHeader, Status, TABLE, Tabs } from '@/components/ui';
+import { ENVIRONMENT_STATUS, explainEnvironment } from '@/components/workspace/EnvironmentField';
 import { AccessCheck } from '@/components/workspace/PullRequestPanel';
 import { useAccounts } from '@/hooks/useAccounts';
+import { Environment } from '@/hooks/useEnvironments';
 import { useGitHub } from '@/hooks/useGitHub';
 import { useLoad } from '@/hooks/useLoad';
 import { navigate } from '@/hooks/useRoute';
@@ -15,7 +17,7 @@ interface SettingsData {
   jira: { url?: string; isConfigured: boolean; testCaseFilter?: string; applicationField?: string };
   generation: { model: string; isConfigured: boolean };
   healing: { isEnabled: boolean; maxRetries: number };
-  environments: { name: string; baseUrl?: string; problem?: string; testData: string[] }[];
+  environments: (Environment & { testData: string[] })[];
   roles: Record<Role, Permission[]>;
   security: { idleHours: number; sessionHours: number; signInAttempts: number; signInWindowMinutes: number; address: string; origin?: string };
 }
@@ -27,6 +29,7 @@ const TABS = [
   { id: 'security', label: 'Roles and security' },
   { id: 'activity', label: 'Activity log' },
   { id: 'tools', label: 'Advanced tools' },
+  { id: 'lab', label: 'Healing Lab' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -76,7 +79,7 @@ const Connections = ({ settings }: { settings: SettingsData }) => {
         {status ? <Facts facts={[['Status', <Configured is={status.isReady} />], ['Repository', status.repository], ...(status.problem ? [['Problem', status.problem] as [string, ReactNode]] : [])]} /> : <p className="text-sm text-gray-400">Reading…</p>}
         {status?.isReady && <div className="mt-4"><AccessCheck repository={status.repository} access={access} isChecking={isCheckingAccess} onCheck={checkAccess} /></div>}
       </Card>
-      <Card title="Browser and page inspection" text="Playwright opens the page, reads its elements for generation and healing, and runs the tests.">
+      <Card title="MCP page inspection and browser" text="The Playwright MCP client opens the real page and reads its elements for generation and healing. It is part of the backend, so there is no separate server to connect.">
         <Facts facts={[['Self-healing', healing.isEnabled ? `On, at most ${healing.maxRetries} retry per script` : 'Off']]} />
         <Check label="Check Playwright" run={checkPlaywright} />
       </Card>
@@ -89,8 +92,8 @@ const Environments = ({ environments }: Pick<SettingsData, 'environments'>) => (
   <Card flush title="Environments" text="Set in backend/.env. Only the names of test data are shown, never their values.">
     <div className="overflow-x-auto">
       <table className={TABLE}>
-        <thead><tr><th>Name</th><th>Status</th><th>Base URL</th><th>Test data</th></tr></thead>
-        <tbody>{environments.map(({ name, baseUrl, problem, testData }) => <tr key={name}><td className="font-medium text-gray-50">{name}</td><td><Configured is={!!baseUrl} /></td><td className="break-all">{baseUrl || problem}</td><td>{testData.join(', ') || 'None'}</td></tr>)}</tbody>
+        <thead><tr><th>Name</th><th>Status</th><th>Base URL</th><th>What is missing</th><th>Test data</th></tr></thead>
+        <tbody>{environments.map((environment) => { const { name, baseUrl, testData } = environment; return <tr key={name}><td className="font-medium text-gray-50">{name}</td><td><Status {...ENVIRONMENT_STATUS[environment.status || 'not-set-up']} /></td><td className="break-all">{baseUrl || '–'}</td><td className="min-w-60 break-words">{explainEnvironment(environment) || 'Nothing'}</td><td>{testData.join(', ') || 'None'}</td></tr>; })}</tbody>
       </table>
     </div>
   </Card>
@@ -120,17 +123,11 @@ const Security = ({ roles, security }: Pick<SettingsData, 'roles' | 'security'>)
   </>
 );
 
-const Tools = () => {
-  const [tool, setTool] = useState<'script' | 'lab'>('script');
-  return (
-    <>
-      <Note kind="warning">Pasted scripts run as code on the computer of the backend. Only run scripts that you have read.</Note>
-      <Tabs label="Tool" value={tool} onChange={setTool} tabs={[{ id: 'script', label: 'Run a pasted script' }, { id: 'lab', label: 'Healing lab' }]} />
-      {/* These older tools only have dark colours */}
-      <div data-theme="dark" className="rounded-xl border border-gray-700 bg-gray-800 p-6 text-gray-200">{tool === 'script' ? <ExecuteScriptPanel /> : <SelfHealingLab />}</div>
-    </>
-  );
-};
+const PastedCodeWarning = () => <Note kind="warning">Pasted scripts run as code on the computer of the backend. Only run scripts that you have read.</Note>;
+/** These older tools only have dark colours */
+const DARK = { 'data-theme': 'dark', className: 'rounded-xl border border-gray-700 bg-gray-800 p-6 text-gray-200' };
+const Tools = () => <><PastedCodeWarning /><div {...DARK}><ExecuteScriptPanel /></div></>;
+const Lab = () => <><PastedCodeWarning /><div {...DARK}><SelfHealingLab /></div></>;
 
 export const AdministrationPage = ({ param }: { param?: string }) => {
   const tab: TabId = TABS.find(({ id }) => id === param)?.id || 'connections';
@@ -151,6 +148,7 @@ export const AdministrationPage = ({ param }: { param?: string }) => {
       {tab === 'users' && <UsersPanel />}
       {tab === 'activity' && (activity ? <Card><ActivityView activity={activity} /></Card> : accountsError ? <Note kind="error">{accountsError}</Note> : <Loading text="Reading the activity log…" />)}
       {tab === 'tools' && <Tools />}
+      {tab === 'lab' && <Lab />}
     </>
   );
 };

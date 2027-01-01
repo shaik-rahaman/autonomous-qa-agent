@@ -30,7 +30,7 @@ export interface ExecutionItem {
   /** Why nothing was run */
   error?: string;
   original?: RunRecord;
-  healed?: RunRecord & { originalSelector: string; newSelector: string };
+  healed?: RunRecord & { originalSelector: string; newSelector: string; strategy?: string; confidence?: number };
   /** Whether a person accepted the healing. Separate from status, which says how the run went */
   reviewId?: string;
   review?: ReviewStatus;

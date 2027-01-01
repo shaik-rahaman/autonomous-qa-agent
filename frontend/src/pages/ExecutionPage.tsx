@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Button, Card, Empty, formatDate, LINK, Loading, Note, OutcomeStatus, PageHeader, Select, TABLE } from '@/components/ui';
+import { ReactNode, useEffect, useState } from 'react';
+import { Button, Card, Empty, formatDate, LINK, Loading, Note, OutcomeStatus, PageHeader, Status, TABLE } from '@/components/ui';
+import { EnvironmentNotes, EnvironmentSelect } from '@/components/workspace/EnvironmentField';
 import { RunResults } from '@/components/workspace/RunResults';
 import { useEnvironments } from '@/hooks/useEnvironments';
 import { isExecuting, summarize, useExecution } from '@/hooks/useExecution';
-import { navigate } from '@/hooks/useRoute';
-import { RepositoryScript, ScriptSummary, useScripts } from '@/hooks/useScripts';
+import { useJobHistory } from '@/hooks/useJobHistory';
+import { navigate, toHash } from '@/hooks/useRoute';
+import { LatestRun, RepositoryScript, ScriptSummary, useFreshScripts, useScripts } from '@/hooks/useScripts';
 import { useCan } from '@/hooks/useSession';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { describeCounts } from '@/utils/outcome';
@@ -19,8 +21,11 @@ const Check = ({ label, keys, chosen, onChange, disabled }: Choice & { label: st
   <input type="checkbox" aria-label={label} disabled={disabled || keys.length === 0} checked={keys.length > 0 && keys.every((key) => chosen.includes(key))} onChange={() => onChange(flip(chosen, keys))} className="h-4 w-4 accent-blue-600" />
 );
 
+const Latest = ({ run, children }: { run?: LatestRun; children?: ReactNode }) =>
+  run ? <><OutcomeStatus outcome={run.outcome} /><p className="whitespace-nowrap text-xs text-gray-400"><a href={toHash('reports', run.jobId)} className={LINK}>{run.environment} · {formatDate(run.at)}</a></p>{children}</> : <span className="text-gray-400">Not run yet</span>;
+
 const GeneratedScripts = ({ scripts, ...choice }: Choice & { scripts: ScriptSummary[] }) => (
-  <div className="overflow-x-auto">
+  <div className="max-h-[32rem] overflow-auto">
     <table className={TABLE}>
       <thead><tr><th><Check {...choice} label="Select all generated scripts" keys={scripts.map(({ key }) => key)} /></th><th>Issue</th><th>Script</th><th>Generated</th><th>For</th><th>Latest result</th></tr></thead>
       <tbody>
@@ -32,9 +37,10 @@ const GeneratedScripts = ({ scripts, ...choice }: Choice & { scripts: ScriptSumm
             <td className="whitespace-nowrap">{formatDate(script.generatedAt)}</td>
             <td>{script.environment || '–'}</td>
             <td>
-              {script.latestRun ? (
-                <><OutcomeStatus outcome={script.latestRun.outcome} /><p className="whitespace-nowrap text-xs text-gray-400">{script.latestRun.environment} · {formatDate(script.latestRun.at)}{!script.latestRun.isCurrent && ' · before the last change'}</p></>
-              ) : <span className="text-gray-400">Not run yet</span>}
+              <Latest run={script.latestRun}>
+                {script.latestRun?.isCurrent === false && <p className="text-xs text-yellow-400">Before the last change</p>}
+                {script.publishing.canPublish && <p className="text-xs text-green-400">Can be published</p>}
+              </Latest>
             </td>
           </tr>
         ))}
@@ -44,14 +50,14 @@ const GeneratedScripts = ({ scripts, ...choice }: Choice & { scripts: ScriptSumm
 );
 
 const KIND: Record<RepositoryScript['kind'], string> = { generated: 'Published from this app', written: 'Written by hand', temporary: 'Temporary file' };
-export const RepositoryTable = ({ scripts, ...choice }: Partial<Choice> & { scripts: RepositoryScript[] }) => {
+export const RepositoryTable = ({ scripts, runs, ...choice }: Partial<Choice> & { scripts: RepositoryScript[]; runs: Record<string, LatestRun> }) => {
   const { chosen, onChange } = choice;
   const isChoice = !!chosen && !!onChange;
   const runnable = scripts.filter(({ problem }) => !problem).map(({ path }) => path);
   return (
     <div className="max-h-[32rem] overflow-auto">
       <table className={TABLE}>
-        <thead><tr>{isChoice && <th><Check chosen={chosen} onChange={onChange} label="Select all GitHub scripts that can be run" keys={runnable} /></th>}<th>Script</th><th>Issue</th><th>Origin</th><th>Opens</th></tr></thead>
+        <thead><tr>{isChoice && <th><Check chosen={chosen} onChange={onChange} label="Select all GitHub scripts that can be run" keys={runnable} /></th>}<th>Script</th><th>Issue</th><th>Origin</th><th>Opens</th><th>Latest result</th></tr></thead>
         <tbody>
           {scripts.map((script) => (
             <tr key={script.path}>
@@ -64,6 +70,7 @@ export const RepositoryTable = ({ scripts, ...choice }: Partial<Choice> & { scri
               <td className="whitespace-nowrap font-mono text-xs leading-5">{script.issueKey || '–'}</td>
               <td className="whitespace-nowrap">{KIND[script.kind]}</td>
               <td className="min-w-40 break-all text-xs leading-5">{script.addresses.join(', ') || 'The chosen environment'}</td>
+              <td><Latest run={runs[script.path]} /></td>
             </tr>
           ))}
         </tbody>
@@ -106,9 +113,31 @@ const Progress = () => {
   );
 };
 
+/** Past runs, without leaving the page. Reports has all of them. */
+const RecentRuns = ({ current, finished }: { current?: string; finished: boolean }) => {
+  const { jobs, load } = useJobHistory();
+  useEffect(() => void load(), [load, current, finished]);
+  const recent = jobs.filter(({ type, id }) => type === 'execute' && id !== current).slice(0, 5);
+  if (!recent.length) return null;
+  return (
+    <Card flush title="Recent runs" action={<Button kind="secondary" onClick={() => navigate('reports')}>All runs</Button>}>
+      <ul className="divide-y divide-gray-700 text-sm">
+        {recent.map(({ id, createdAt, environment, keys, outcomes, status }) => (
+          <li key={id} className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 py-2.5">
+            <a href={toHash('reports', id)} className={LINK}>{formatDate(createdAt)}</a>
+            <span className="text-gray-300">{environment || '–'}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-gray-400" title={keys.join(', ')}>{keys.map((key) => key.split('/').pop()).join(', ')}</span>
+            {status === 'running' ? <Status label="Running" color="text-blue-400" /> : <span className="text-gray-300">{describeCounts(outcomes)}</span>}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+};
+
 export const ExecutionPage = () => {
   const { environments, selected: environment, error: environmentError, load: loadEnvironments, select } = useEnvironments();
-  const { scripts, error, repository, repositoryError, isReadingRepository, load, loadRepository } = useScripts();
+  const { scripts, error, repository, repositoryError, isReadingRepository, repositoryRuns, loadRepository } = useScripts();
   const { job, isStarting, start } = useExecution();
   const canRun = useCan('run-tests');
   const active = isExecuting(job);
@@ -116,7 +145,7 @@ export const ExecutionPage = () => {
   const [paths, setPaths] = useState<string[]>([]);
 
   useEffect(() => void loadEnvironments(), [loadEnvironments]);
-  useEffect(() => void load(), [load, job?.id, active]);
+  useFreshScripts();
   useEffect(() => {
     if (!useScripts.getState().repository) void loadRepository();
   }, [loadRepository]);
@@ -130,27 +159,29 @@ export const ExecutionPage = () => {
   return (
     <>
       <PageHeader title="Test Execution" text="Run scripts generated here, scripts from GitHub, or both. Only a locator that no longer matches is healed, once. Failed checks are always reported as they are.">
-        <Button kind="secondary" onClick={() => navigate('reports')}>Past runs</Button>
+        <Button kind="secondary" onClick={() => navigate('github')}>Go to GitHub integration</Button>
       </PageHeader>
 
       {canRun && (
         <Card>
           <div className="grid items-start gap-5 md:grid-cols-[16rem_1fr_auto]">
-            <Select label="Environment" value={environment} onChange={(e) => select(e.target.value)}>
-              <option value="">Choose an environment</option>
-              {environments.map(({ name, baseUrl: url }) => <option key={name} value={name} disabled={!url}>{name}{!url && ' (not set up)'}</option>)}
-            </Select>
+            <EnvironmentSelect environments={environments} value={environment} onChange={select} />
             <div className="text-sm"><p className="font-medium text-gray-200">Target address</p><p className="mt-3 break-all text-gray-300">{baseUrl || 'Shown after you choose an environment'}</p></div>
             <Button className="md:mt-[1.6rem]" onClick={() => start(keys, environment, repositoryPaths)} disabled={!count || !baseUrl || active || isStarting}>
               {active || isStarting ? 'Running…' : `Run ${count} ${count === 1 ? 'script' : 'scripts'}${environment && ` in ${environment}`}`}
             </Button>
           </div>
-          {environments.filter(({ problem }) => problem).map(({ name, problem }) => <p key={name} className="mt-3 text-xs text-gray-400">{name}: {problem}</p>)}
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-gray-700 pt-4 text-sm text-gray-300">
+            <p role="status">{keys.length} generated here and {repositoryPaths.length} from GitHub selected</p>
+            {count > 0 && <button type="button" onClick={() => { setChosen([]); setPaths([]); }} className={LINK}>Clear selection</button>}
+          </div>
+          <EnvironmentNotes environments={environments} />
           {environmentError && <div className="mt-4"><Note kind="error">{environmentError}</Note></div>}
         </Card>
       )}
 
       <Progress />
+      <RecentRuns current={job?.id} finished={!active} />
 
       <Card flush title="Newly generated scripts" text={`Saved on this computer. ${keys.length} selected.`}>
         {error ? <div className="p-5"><Note kind="error">{error}</Note></div> : !scripts ? <Loading text="Reading scripts…" /> : scripts.length === 0 ? (
@@ -165,7 +196,7 @@ export const ExecutionPage = () => {
         action={<Button kind="secondary" onClick={loadRepository} disabled={isReadingRepository}>{isReadingRepository ? 'Reading…' : 'Read GitHub again'}</Button>}
       >
         {repositoryError && <div className="p-5"><Note kind="error">{repositoryError}</Note></div>}
-        {repository ? (repository.scripts.length ? <RepositoryTable scripts={repository.scripts} chosen={paths} onChange={setPaths} /> : <Empty title="No scripts" text="The repository has no Playwright tests." />) : !repositoryError && <Loading text="Reading scripts from GitHub…" />}
+        {repository ? (repository.scripts.length ? <RepositoryTable scripts={repository.scripts} runs={repositoryRuns} chosen={paths} onChange={setPaths} /> : <Empty title="No scripts" text="The repository has no Playwright tests." />) : !repositoryError && <Loading text="Reading scripts from GitHub…" />}
       </Card>
     </>
   );

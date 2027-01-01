@@ -10,7 +10,7 @@ import { GitHubApiError } from '../github/github.client';
 import { PublicationService } from '../github/publication.service';
 import { RepositoryScripts } from '../github/repository-scripts';
 import { findSecrets, getKnownSecrets } from '../github/secret-scan';
-import { ExecutionItem, hashScript } from '../jobs/execution-jobs';
+import { ExecutionItem, ExecutionJob, hashScript } from '../jobs/execution-jobs';
 import { readProjectContext } from '../jobs/project-context';
 import { findScriptProblems } from '../jobs/script-check';
 import { getOutcome } from '../review/outcome';
@@ -41,6 +41,22 @@ export function createScriptRouter({ jobs, reviews, publications, repository }: 
     res.status(500).json({ error: 'The scripts could not be read' });
   };
 
+  const describeRun = (job: ExecutionJob, item: ExecutionItem) => ({
+    jobId: job.id,
+    at: item.finishedAt || item.startedAt,
+    environment: job.environment,
+    outcome: getOutcome(item.status, item.healed?.status === 'passed', item.reviewId ? reviews.find(item.reviewId)?.status : undefined),
+  });
+
+  /** The latest run of each script of the repository, by path */
+  const listRepositoryRuns = () => {
+    const runs: Record<string, ReturnType<typeof describeRun> & { commit?: string }> = {};
+    for (const job of jobs.list().filter((entry): entry is ExecutionJob => entry.type === 'execute')) {
+      for (const item of job.items) if (item.source === 'repository' && item.status !== 'queued') runs[item.key] ??= { ...describeRun(job, item), commit: item.commit };
+    }
+    return runs;
+  };
+
   const describe = (key: string, modifiedAt?: string) => {
     const saved = FileManager.readCheckedTest(key);
     if (!saved) return undefined;
@@ -50,6 +66,7 @@ export function createScriptRouter({ jobs, reviews, publications, repository }: 
     const generation = all.find((job) => job.type === 'generate' && job.items.some((item) => item.key === key && item.status === 'generated'));
     const run = all.find((job) => job.type === 'execute' && job.items.some((item) => item.key === key && !(item as ExecutionItem).source && item.status !== 'queued'));
     const item = run?.items.find((entry) => entry.key === key) as ExecutionItem | undefined;
+    const isRunning = all.some((job) => job.type === 'execute' && job.items.some((entry) => entry.key === key && ['queued', 'running'].includes(entry.status)));
     const assessment = assessScript(key, saved.code, jobs, reviews);
     const publication = publications.list().find(({ tests, status }) => status === 'created' && tests.some(({ issueKey }) => issueKey === key));
     return {
@@ -62,14 +79,12 @@ export function createScriptRouter({ jobs, reviews, publications, repository }: 
       environment: generation?.environment,
       isEdited: !FileManager.isAsGenerated(saved.code),
       latestRun: run && item && {
-        jobId: run.id,
-        at: item.finishedAt || item.startedAt,
-        environment: run.environment,
-        outcome: getOutcome(item.status, item.healed?.status === 'passed', item.reviewId ? reviews.find(item.reviewId)?.status : undefined),
+        ...describeRun(run as ExecutionJob, item),
         /** Whether it ran the script as it is now */
         isCurrent: item.scriptHash === version,
       },
-      publishing: { canPublish: !assessment.problem, outcome: assessment.evidence?.outcome, problem: assessment.problem },
+      isRunning,
+      publishing: { canPublish: !assessment.problem, outcome: assessment.evidence?.outcome, problem: assessment.problem && (isRunning ? 'It is being run now' : assessment.problem) },
       pullRequest: publication && { ...publication.pullRequest, createdAt: publication.createdAt, isCurrent: publication.tests.some((test) => test.issueKey === key && test.evidence?.scriptHash === version) },
     };
   };
@@ -77,7 +92,7 @@ export function createScriptRouter({ jobs, reviews, publications, repository }: 
   /** GET /scripts - newest first */
   router.get('/scripts', (_req: Request, res: Response) => {
     const scripts = FileManager.listIssueScripts().sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).map(({ key, modifiedAt }) => describe(key, modifiedAt));
-    res.json({ scripts: scripts.filter(Boolean) });
+    res.json({ scripts: scripts.filter(Boolean), repositoryRuns: listRepositoryRuns() });
   });
 
   /** GET /scripts/:key - with both files */

@@ -52,7 +52,10 @@ describe('the closest element', () => {
   });
   it('is exact when the name is also part of another one', async () => {
     const elements = [element({ name: 'Save' }), element({ name: 'Save as template', selector: '.y' })];
-    expect(await healSemanticLocator("getByRole('button', { name: 'Save' })", page(...elements), true)).toEqual({ locator: 'getByRole("button", { name: "Save", exact: true })', strategy: 'closest_match' });
+    expect(await healSemanticLocator("getByRole('button', { name: 'Save' })", page(...elements), true)).toEqual({ locator: 'getByRole("button", { name: "Save", exact: true })', strategy: 'closest_match', confidence: 1 });
+  });
+  it('says how closely it matches', async () => {
+    expect(await healSemanticLocator("getByRole('button', { name: 'Logn' })", page(element({ name: 'Login' })), false)).toMatchObject({ strategy: 'closest_match', confidence: 0.8 });
   });
   it('is no fix when it is the same locator', async () => {
     expect(await healSemanticLocator("getByRole('button', { name: 'Save' })", page(element({ name: 'Save' })), false)).toBeUndefined();
