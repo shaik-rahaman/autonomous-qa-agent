@@ -16,6 +16,13 @@ export class JiraApiError extends Error {
   }
 }
 
+export interface JiraField {
+  id: string;
+  name: string;
+  custom: boolean;
+  schema?: { type?: string; items?: string };
+}
+
 const NOT_CONFIGURED = 'Jira is not configured. Set JIRA_URL, JIRA_API_TOKEN and JIRA_USERNAME in backend/.env';
 const SEARCH_PAGE_SIZE = 100;
 
@@ -147,7 +154,7 @@ export class JiraClient {
   /**
    * Search for Jira issues using JQL, following pages until maxResults is reached.
    */
-  static async searchIssues(jql: string, maxResults?: number): Promise<JiraIssue[]> {
+  static async searchIssues(jql: string, maxResults?: number, fields?: string[]): Promise<JiraIssue[]> {
     this.initialize();
     if (!this.instance) throw new JiraApiError(NOT_CONFIGURED, 503);
 
@@ -162,7 +169,7 @@ export class JiraClient {
         params: {
           jql,
           maxResults: Math.min(limit - issues.length, SEARCH_PAGE_SIZE),
-          fields: requestedFields(),
+          fields: fields?.join(',') || requestedFields(),
           ...(nextPageToken ? { nextPageToken } : {}),
         },
       });
@@ -181,6 +188,47 @@ export class JiraClient {
 
     logger.success(`✓ Found ${issues.length} issues`);
     return issues.slice(0, limit);
+  }
+
+  /**
+   * List every project the configured user can see
+   */
+  static async listProjects(): Promise<{ key: string; name: string }[]> {
+    const projects: { key: string; name: string }[] = [];
+    let isLast = false;
+    while (!isLast) {
+      const page = await this.getData('/project/search', { startAt: projects.length, orderBy: 'name' });
+      if (!Array.isArray(page?.values)) throw new JiraApiError('Unexpected Jira projects response', 502);
+      projects.push(...page.values.map(({ key, name }: any) => ({ key, name })));
+      isLast = page.isLast !== false || page.values.length === 0;
+    }
+    return projects;
+  }
+
+  /**
+   * List the names of a project's components
+   */
+  static async listComponents(projectKey: string): Promise<string[]> {
+    const components = await this.getData(`/project/${encodeURIComponent(projectKey)}/components`);
+    if (!Array.isArray(components)) throw new JiraApiError('Unexpected Jira components response', 502);
+    return components.map((component) => component.name);
+  }
+
+  /**
+   * List the fields defined on this Jira site
+   */
+  static async listFields(): Promise<JiraField[]> {
+    const fields = await this.getData('/field');
+    if (!Array.isArray(fields)) throw new JiraApiError('Unexpected Jira fields response', 502);
+    return fields;
+  }
+
+  private static async getData(path: string, params?: Record<string, unknown>): Promise<any> {
+    this.initialize();
+    if (!this.instance) throw new JiraApiError(NOT_CONFIGURED, 503);
+    const response = await this.instance.get<any>(path, { params });
+    if (response.status >= 400) throw toApiError(response);
+    return response.data;
   }
 
   /**

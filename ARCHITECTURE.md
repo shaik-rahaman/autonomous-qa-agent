@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the Autonomous QA Agent as it works today, and the target design for the enterprise QA platform. Everything under "Target architecture" is proposed and not yet built.
+This document describes the Autonomous QA Agent as it works today, and the target design for the enterprise QA platform. The "Target architecture" section describes the whole platform; "Delivery phases" shows what is built.
 
 The diagrams in [architecture/](architecture/) show the original design intent. Where they differ from this document, this document follows the code.
 
@@ -34,6 +34,7 @@ flowchart TB
 | `frontend/` | React UI with three areas: Jira, Execute Script and Healing Lab. State is in Zustand |
 | `backend/src/api/` | HTTP routes |
 | `backend/src/jira/` | Jira client, issue mapper and step parser |
+| `backend/src/providers/` | `TestManagementProvider` interface and its Jira implementation |
 | `backend/src/agent/` | Generation: steps to Gherkin and Playwright code |
 | `backend/src/agents/self-healing/` | Error classification, selector suggestions and healing pipeline |
 | `backend/src/orchestrator/` | Run, heal and retry sequence |
@@ -44,9 +45,10 @@ flowchart TB
 
 ### Main flows
 
-1. **Fetch:** `POST /api/jira/fetch-issue` reads one issue and converts it to numbered steps.
-2. **Generate:** `POST /api/generate-test` creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
-3. **Execute:** `POST /api/execute` runs one spec and responds when it has finished. If a locator fails, healing looks at the page the test failed on, suggests a new selector, writes a `temp-healed-*` copy and retries once.
+1. **Select:** the UI lists projects, modules and test cases from Jira, and any number of test cases can be selected. The selection is held in `useWorkspace`.
+2. **Fetch:** `POST /api/jira/fetch-issue` reads one issue and converts it to numbered steps.
+3. **Generate:** `POST /api/generate-test` creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
+4. **Execute:** `POST /api/execute` runs one spec and responds when it has finished. If a locator fails, healing looks at the page the test failed on, suggests a new selector, writes a `temp-healed-*` copy and retries once.
 
 Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 50 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
 
@@ -101,18 +103,23 @@ Checked read-only against the configured Jira site on 2027-01-01.
 | Application | No suitable custom field exists | Configurable field, see below |
 | Module | GEN has no components. SUP has three, but no issues | Jira Components |
 
-Application is set through configuration and never hardcoded:
+These are settings in `backend/.env`, never hardcoded. Restart the backend after changing them.
 
-- `JIRA_APPLICATION_FIELD` holds a field name or ID.
-- The backend looks it up through Jira's field list and reports an error if it is missing or ambiguous.
-- If it is unset, the UI hides the Application level and goes from Project to Module.
-- `JIRA_TEST_CASE_JQL` holds the extra filter that identifies test cases. From phase 2 this is the label `test-case`. Existing user stories are not treated as test cases.
-- The Application field and Components are set up in Jira in phase 2. Until then the UI must not show placeholder values.
+| Setting | Meaning | When unset |
+|---|---|---|
+| `JIRA_APPLICATION_FIELD` | Name or ID of the custom field that holds the Application. It must be a select list or labels field | There is no Application level |
+| `JIRA_TEST_CASE_JQL` | JQL that identifies test cases | `labels = "test-case"` |
+
+- A field that is missing, ambiguous or of an unsupported type is reported as an error.
+- Application values are those in use on the project's test cases, because listing every option of a field needs Jira admin rights.
+- The UI shows Application and Module only when Jira returns values for them.
+- At most 500 test cases are listed. The UI says when there are more.
 
 ## Known limitations
 
 | Area | Limitation |
 |---|---|
+| Selection | Steps can be loaded for one selected test case at a time. Bulk generation is planned for Phase 3 |
 | Healing | An assertion failure can also be healed, which can hide a real defect. Planned for Phase 5 |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Healing | Healed scripts are temporary copies; the original is not updated |
@@ -130,7 +137,7 @@ Application is set through configuration and never hardcoded:
 | `RUN_BROWSER_TESTS=true npm run test:unit` | Also runs and heals real specs in Chromium against a local page |
 | `RUN_LIVE_TESTS=true npm run test:unit` | Also calls the real LLM and a public website. LLM output varies, so these can fail intermittently |
 
-CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and builds the frontend.
+CI (`.github/workflows/ci.yml`) type-checks the backend and `pw-ai-agents`, runs the unit and browser tests, and tests and builds the frontend. `npm test` in `frontend/` runs its unit tests.
 
 ## Target architecture
 
@@ -170,14 +177,14 @@ flowchart TB
 
 ### API changes
 
-Existing routes keep their paths. All of these are new:
+Existing routes keep their paths. The `/api/jira/` routes below are built; the rest are planned:
 
 | Route | Purpose |
 |---|---|
 | `GET /api/jira/projects` | List projects |
 | `GET /api/jira/projects/:key/applications` | Values of the configured Application field |
 | `GET /api/jira/projects/:key/modules` | Jira components |
-| `GET /api/jira/test-cases` | Filtered, paged test cases |
+| `GET /api/jira/test-cases` | Test cases, filtered by `project`, `application` and `module` |
 | `GET /api/environments` | STAGE and UAT names and URLs, without secrets |
 | `POST /api/jobs/generate` | Generate for one or more test cases |
 | `POST /api/jobs/execute` | Run one or more specs |
@@ -208,9 +215,9 @@ No existing folder is moved or renamed.
 
 | Phase | Scope |
 |---|---|
-| 0 | Discovery and this document |
-| 1 | Foundation: fix the known limitations that block later phases; add CI |
-| 2 | Jira provider and Project → Application → Module → Test case selection |
+| 0 (done) | Discovery and this document |
+| 1 (done) | Foundation: fix the known limitations that block later phases; add CI |
+| 2 (in review) | Jira provider and Project → Application → Module → Test case selection |
 | 3 | STAGE/UAT environments, run store and bulk generation |
 | 4 | Individual and bulk execution, with progress, cancel and retry |
 | 5 | Healing classification, diffs and human review |

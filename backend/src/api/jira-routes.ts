@@ -7,9 +7,13 @@ import { Router, Request, Response } from 'express';
 import { logger } from '../utils/logger';
 import { JiraApiError, JiraClient } from '../jira/jira.client';
 import { JiraMapper } from '../jira/jira.mapper';
+import { JiraProvider } from '../providers/jira.provider';
+import { TestManagementProvider } from '../providers/test-management.provider';
 import { JiraIssue } from '../types';
 
 const router = Router();
+const provider: TestManagementProvider = new JiraProvider();
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]+$/;
 
 /** 400 for a request Jira rejected as invalid, 503 when unconfigured, 502 for other Jira failures. */
 function errorStatus(error: unknown): number {
@@ -281,6 +285,59 @@ router.post('/jira/transform', async (req: Request, res: Response) => {
       message: error instanceof Error ? error.message : 'Unknown error',
     });
   }
+});
+
+/** Runs a workspace lookup for a valid project key and reports Jira failures as errors, never as empty lists. */
+async function projectLookup(res: Response, projectKey: unknown, lookup: () => Promise<object>): Promise<void> {
+  if (typeof projectKey !== 'string' || !PROJECT_KEY.test(projectKey)) {
+    res.status(400).json({ error: 'A valid Jira project key is required' });
+    return;
+  }
+  await sendLookup(res, lookup);
+}
+
+async function sendLookup(res: Response, lookup: () => Promise<object>): Promise<void> {
+  try {
+    res.json(await lookup());
+  } catch (error) {
+    // The message only: a network error also carries the request, including the Jira credentials
+    logger.error(`Jira lookup failed: ${error instanceof Error ? error.message : error}`);
+    res.status(errorStatus(error)).json({
+      error: error instanceof JiraApiError ? error.message : 'Could not reach Jira',
+    });
+  }
+}
+
+/**
+ * GET /jira/projects
+ */
+router.get('/jira/projects', (_req: Request, res: Response) =>
+  sendLookup(res, async () => ({ projects: await provider.listProjects() }))
+);
+
+/**
+ * GET /jira/projects/:key/applications
+ */
+router.get('/jira/projects/:key/applications', (req: Request, res: Response) =>
+  projectLookup(res, req.params.key, () => provider.listApplications(req.params.key))
+);
+
+/**
+ * GET /jira/projects/:key/modules
+ */
+router.get('/jira/projects/:key/modules', (req: Request, res: Response) =>
+  projectLookup(res, req.params.key, async () => ({ values: await provider.listModules(req.params.key) }))
+);
+
+/**
+ * GET /jira/test-cases?project=KEY&application=...&module=...
+ */
+router.get('/jira/test-cases', (req: Request, res: Response) => {
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  const { project, application, module } = req.query;
+  return projectLookup(res, project, () =>
+    provider.listTestCases({ projectKey: project as string, application: text(application), module: text(module) })
+  );
 });
 
 /**

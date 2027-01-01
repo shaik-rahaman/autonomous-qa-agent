@@ -1,0 +1,110 @@
+import { getApplicationField, getTestCaseJql } from '../config/jira-mapping';
+import { JiraApiError, JiraClient, JiraField } from '../jira/jira.client';
+import { JiraIssue } from '../types';
+import {
+  Applications,
+  Project,
+  TestCaseFilter,
+  TestCaseList,
+  TestCaseSummary,
+  TestManagementProvider,
+} from './test-management.provider';
+
+const MAX_TEST_CASES = 500;
+const MAX_ISSUES_SCANNED_FOR_APPLICATIONS = 1000;
+
+const quote = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+const testCasesIn = (projectKey: string) => `project = ${quote(projectKey)} AND (${getTestCaseJql()})`;
+
+export class JiraProvider implements TestManagementProvider {
+  async listProjects(): Promise<Project[]> {
+    return JiraClient.listProjects();
+  }
+
+  async listApplications(projectKey: string): Promise<Applications> {
+    const field = await resolveApplicationField();
+    if (!field) return { configured: false, values: [] };
+
+    // Values in use on test cases. Listing every option of a field needs Jira admin rights.
+    const issues = await JiraClient.searchIssues(
+      `${testCasesIn(projectKey)} AND ${clause(field)} IS NOT EMPTY`,
+      MAX_ISSUES_SCANNED_FOR_APPLICATIONS,
+      [field.id]
+    );
+    const values = new Set(issues.flatMap((issue) => fieldValues(issue.fields?.[field.id])));
+    return { configured: true, values: [...values].sort((a, b) => a.localeCompare(b)) };
+  }
+
+  async listModules(projectKey: string): Promise<string[]> {
+    return JiraClient.listComponents(projectKey);
+  }
+
+  async listTestCases({ projectKey, application, module }: TestCaseFilter): Promise<TestCaseList> {
+    const conditions = [testCasesIn(projectKey)];
+    if (application) {
+      const field = await resolveApplicationField();
+      if (!field) throw new JiraApiError('Application is not configured. Set JIRA_APPLICATION_FIELD in backend/.env', 400);
+      conditions.push(`${clause(field)} = ${quote(application)}`);
+    }
+    if (module) conditions.push(`component = ${quote(module)}`);
+
+    const issues = await JiraClient.searchIssues(`${conditions.join(' AND ')} ORDER BY key ASC`, MAX_TEST_CASES + 1, [
+      'summary',
+      'status',
+      'priority',
+      'components',
+    ]);
+    return {
+      testCases: issues.slice(0, MAX_TEST_CASES).map(toTestCase),
+      truncated: issues.length > MAX_TEST_CASES,
+    };
+  }
+}
+
+async function resolveApplicationField(): Promise<JiraField | undefined> {
+  const configured = getApplicationField();
+  if (!configured) return undefined;
+
+  const customFields = (await JiraClient.listFields()).filter((field) => field.custom);
+  const byId = customFields.filter((field) => field.id === configured);
+  const matches = byId.length
+    ? byId
+    : customFields.filter((field) => field.name.toLowerCase() === configured.toLowerCase());
+
+  if (matches.length === 0) {
+    throw new JiraApiError(`JIRA_APPLICATION_FIELD is "${configured}", but Jira has no such custom field`, 503);
+  }
+  if (matches.length > 1) {
+    const ids = matches.map((field) => field.id).join(', ');
+    throw new JiraApiError(`JIRA_APPLICATION_FIELD "${configured}" matches several Jira fields. Use one ID: ${ids}`, 503);
+  }
+
+  const { type, items } = matches[0].schema || {};
+  // Jira can only match these exactly. Free text fields allow fuzzy matching only.
+  const supported = type === 'option' || (type === 'array' && (items === 'option' || items === 'string'));
+  if (!supported) {
+    throw new JiraApiError(`Jira field "${matches[0].name}" cannot be used for Application. Use a select list or labels field`, 503);
+  }
+  return matches[0];
+}
+
+const clause = (field: JiraField) => `cf[${field.id.replace('customfield_', '')}]`;
+
+/** Select lists hold { value }, labels hold strings, and both can be lists. */
+function fieldValues(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value])
+    .map((item) => (typeof item === 'string' ? item : item?.value))
+    .filter((item): item is string => typeof item === 'string' && item !== '');
+}
+
+function toTestCase(issue: JiraIssue): TestCaseSummary {
+  const fields = issue.fields as any;
+  return {
+    key: issue.key,
+    summary: issue.summary,
+    status: fields?.status?.name,
+    priority: fields?.priority?.name,
+    modules: (fields?.components || []).map((component: { name: string }) => component.name),
+  };
+}
