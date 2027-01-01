@@ -6,6 +6,52 @@
 import axios, { AxiosInstance } from 'axios';
 import { logger } from '../utils/logger';
 import { JiraIssue } from '../types';
+import { adfToText } from './adf';
+
+/** A Jira request failed, as opposed to succeeding with no results. */
+export class JiraApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'JiraApiError';
+  }
+}
+
+const NOT_CONFIGURED = 'Jira is not configured. Set JIRA_URL, JIRA_API_TOKEN and JIRA_USERNAME in backend/.env';
+const SEARCH_PAGE_SIZE = 100;
+
+/** Optional: ID of the custom field that holds acceptance criteria on this Jira site. */
+export function getAcceptanceCriteriaField(): string | undefined {
+  return process.env.JIRA_ACCEPTANCE_CRITERIA_FIELD?.trim() || undefined;
+}
+
+function requestedFields(): string {
+  const fields = ['summary', 'description', 'labels', 'priority', 'status', 'assignee'];
+  const criteria = getAcceptanceCriteriaField();
+  return (criteria ? [...fields, criteria] : fields).join(',');
+}
+
+function toApiError(response: { status: number; data?: any }): JiraApiError {
+  const messages: string[] = [
+    ...(Array.isArray(response.data?.errorMessages) ? response.data.errorMessages : []),
+    ...Object.values(response.data?.errors || {}).map(String),
+  ];
+  const reason =
+    response.status === 401
+      ? 'Jira authentication failed. Check JIRA_API_TOKEN and JIRA_USERNAME'
+      : response.status === 403
+        ? 'Jira denied access. Check the permissions of the configured user'
+        : `Jira request failed (${response.status})`;
+  return new JiraApiError([reason, ...messages].join(': '), response.status);
+}
+
+function toJiraIssue(data: any): JiraIssue {
+  return {
+    key: data.key,
+    summary: data.fields?.summary || '',
+    description: adfToText(data.fields?.description),
+    fields: data.fields || {},
+  };
+}
 
 export class JiraClient {
   private static instance: AxiosInstance;
@@ -74,161 +120,67 @@ export class JiraClient {
   }
 
   /**
-   * Fetch a single Jira issue by key
+   * Fetch a single Jira issue by key. Returns null only when the issue does not exist.
    */
   static async getIssue(issueKey: string): Promise<JiraIssue | null> {
     this.initialize();
+    if (!this.instance) throw new JiraApiError(NOT_CONFIGURED, 503);
 
-    if (!this.instance) {
-      logger.warn('Jira client not initialized');
+    logger.info(`📥 Fetching Jira issue: ${issueKey}`);
+    const response = await this.instance.get<any>(`/issue/${encodeURIComponent(issueKey)}`, {
+      params: { expand: 'changelog', fields: requestedFields() },
+    });
+
+    if (response.status === 404) {
+      logger.warn(`⚠️  Issue ${issueKey} not found`);
       return null;
     }
-
-    try {
-      logger.info(`📥 Fetching Jira issue: ${issueKey}`);
-      const response = await this.instance.get<any>(`/issue/${issueKey}`, {
-        params: {
-          expand: 'changelog',
-          fields:
-            'summary,description,customfield_10000,labels,priority,status,assignee',
-        },
-      });
-
-      // Check for JIRA error responses (e.g., errorMessages field)
-      if (response.data?.errorMessages) {
-        logger.warn(`⚠️  JIRA returned error for ${issueKey}:`);
-        logger.warn(`   ${response.data.errorMessages.join(', ')}`);
-        
-        if (response.status === 401) {
-          logger.error('❌ Authentication failed (401) - Check JIRA_API_TOKEN and JIRA_USERNAME');
-        } else if (response.status === 403) {
-          logger.error('❌ Forbidden (403) - Insufficient permissions');
-        } else if (response.status === 404) {
-          logger.warn(`⚠️  Issue ${issueKey} not found`);
-        }
-        
-        return null;
-      }
-
-      // Check if response has required fields
-      if (!response.data?.key || !response.data?.fields) {
-        logger.error(`Invalid JIRA response for ${issueKey}:`, {
-          hasKey: !!response.data?.key,
-          hasFields: !!response.data?.fields,
-          responseKeys: Object.keys(response.data || {}),
-        });
-        return null;
-      }
-
-      logger.success(`✓ Fetched issue ${issueKey}`);
-      
-      // Transform Jira API response to our interface format
-      const jiraData = response.data;
-      
-      // Handle description which can be a string or an ADF object
-      let descriptionText = '';
-      const desc = jiraData.fields?.description || jiraData.description;
-      if (typeof desc === 'string') {
-        descriptionText = desc;
-      } else if (desc && typeof desc === 'object' && desc.content) {
-        // Extract plain text from ADF (Atlassian Document Format)
-        descriptionText = desc.content?.map((block: any) => {
-          if (block.content && Array.isArray(block.content)) {
-            return block.content.map((item: any) => item.text || '').join('');
-          }
-          return '';
-        }).join('\n');
-      }
-      
-      const transformedIssue: JiraIssue = {
-        key: jiraData.key,
-        summary: jiraData.fields?.summary || jiraData.summary || '',
-        description: descriptionText,
-        fields: jiraData.fields || {},
-      };
-      
-      logger.debug(`   Summary: "${transformedIssue.summary}"`);
-      logger.debug(`   Description: "${descriptionText?.substring(0, 50) || 'N/A'}..."`);
-      
-      return transformedIssue;
-    } catch (error) {
-      logger.error(`Failed to fetch issue ${issueKey}:`, error);
-      return null;
+    if (response.status >= 400) throw toApiError(response);
+    if (!response.data?.key || !response.data?.fields) {
+      throw new JiraApiError(`Unexpected Jira response for ${issueKey}`, 502);
     }
+
+    logger.success(`✓ Fetched issue ${issueKey}`);
+    return toJiraIssue(response.data);
   }
 
   /**
-   * Search for Jira issues using JQL
+   * Search for Jira issues using JQL, following pages until maxResults is reached.
    */
   static async searchIssues(jql: string, maxResults?: number): Promise<JiraIssue[]> {
     this.initialize();
+    if (!this.instance) throw new JiraApiError(NOT_CONFIGURED, 503);
 
-    if (!this.instance) {
-      logger.warn('Jira client not initialized');
-      return [];
-    }
+    const limit = maxResults || parseInt(process.env.JIRA_MAX_RESULTS || '100', 10);
+    logger.info(`🔍 Searching Jira issues: ${jql}`);
 
-    try {
-      const limit = maxResults || parseInt(process.env.JIRA_MAX_RESULTS || '100');
-      logger.info(`🔍 Searching Jira issues: ${jql}`);
+    const issues: JiraIssue[] = [];
+    let nextPageToken: string | undefined;
 
-      const response = await this.instance.get<any>('/search', {
+    do {
+      const response = await this.instance.get<any>('/search/jql', {
         params: {
           jql,
-          maxResults: limit,
-          fields:
-            'summary,description,customfield_10000,labels,priority,status,assignee',
+          maxResults: Math.min(limit - issues.length, SEARCH_PAGE_SIZE),
+          fields: requestedFields(),
+          ...(nextPageToken ? { nextPageToken } : {}),
         },
       });
 
-      // Check for JIRA error responses
-      if (response.data?.errorMessages) {
-        logger.warn(`⚠️  JIRA search error:`);
-        logger.warn(`   ${response.data.errorMessages.join(', ')}`);
-        
-        if (response.status === 401) {
-          logger.error('❌ Authentication failed (401) - Check JIRA_API_TOKEN and JIRA_USERNAME');
-        } else if (response.status === 403) {
-          logger.error('❌ Forbidden (403) - Insufficient permissions');
-        }
-        
-        return [];
-      }
-
-      // Check if response has issues array
+      if (response.status >= 400) throw toApiError(response);
       if (!Array.isArray(response.data?.issues)) {
-        logger.warn(`Invalid JIRA search response - no issues array found`);
-        return [];
+        throw new JiraApiError('Unexpected Jira search response', 502);
       }
 
-      logger.success(`✓ Found ${response.data.issues.length} issues`);
-      
-      // Transform issues to handle ADF descriptions
-      return response.data.issues.map((jiraIssue: any) => {
-        let descriptionText = '';
-        const desc = jiraIssue.fields?.description;
-        if (typeof desc === 'string') {
-          descriptionText = desc;
-        } else if (desc && typeof desc === 'object' && desc.content) {
-          descriptionText = desc.content?.map((block: any) => {
-            if (block.content && Array.isArray(block.content)) {
-              return block.content.map((item: any) => item.text || '').join('');
-            }
-            return '';
-          }).join('\n');
-        }
-        
-        return {
-          key: jiraIssue.key,
-          summary: jiraIssue.fields?.summary || '',
-          description: descriptionText,
-          fields: jiraIssue.fields || {},
-        } as JiraIssue;
-      });
-    } catch (error) {
-      logger.error('Jira search failed:', error);
-      return [];
-    }
+      issues.push(...response.data.issues.map(toJiraIssue));
+
+      const next: string | undefined = response.data.nextPageToken;
+      if (next === nextPageToken) break;
+      nextPageToken = next;
+    } while (nextPageToken && issues.length < limit);
+
+    logger.success(`✓ Found ${issues.length} issues`);
+    return issues.slice(0, limit);
   }
 
   /**
@@ -254,7 +206,7 @@ export class JiraClient {
    * Get issues related to a specific project with a label
    */
   static async getIssuesByLabel(projectKey: string, label: string): Promise<JiraIssue[]> {
-    const jql = `project = ${projectKey} AND labels = ${label} AND type = "Story" OR type = "Task"`;
+    const jql = `project = ${projectKey} AND labels = ${label} AND type in ("Story", "Task")`;
     return this.searchIssues(jql);
   }
 

@@ -13,3 +13,6 @@ Thumbs.db
 # Editor
 .vscode/settings.json
 *.local
+
+# Per-run reports, traces and results
+runs/

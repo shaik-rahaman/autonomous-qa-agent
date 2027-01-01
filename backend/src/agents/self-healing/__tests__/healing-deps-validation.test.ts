@@ -1,26 +1,29 @@
 import { validateHealingDependencies } from '../recommender';
 
+// Missing settings only switch off the parts that need them; heuristic healing still works
 describe('Healing Dependency Validation', () => {
-  it('should throw if GROQ_API_KEY is missing', async () => {
-    const old = process.env.GROQ_API_KEY;
-    delete process.env.GROQ_API_KEY;
-    await expect(validateHealingDependencies()).rejects.toThrow('GROQ_API_KEY is not set');
-    process.env.GROQ_API_KEY = old;
-  });
+  const env = { ...process.env };
+  let warn: jest.SpyInstance;
 
-  it('should throw if MCP_SERVER_URL is missing', async () => {
-    const old = process.env.MCP_SERVER_URL;
-    delete process.env.MCP_SERVER_URL;
-    process.env.GROQ_API_KEY = 'dummy';
-    await expect(validateHealingDependencies()).rejects.toThrow('MCP_SERVER_URL is not set');
-    process.env.MCP_SERVER_URL = old;
-  });
-
-  it('should throw if MCP client import fails', async () => {
+  beforeEach(() => {
     process.env.GROQ_API_KEY = 'dummy';
     process.env.MCP_SERVER_URL = 'dummy';
-    // Simulate MCP client import failure by temporarily renaming the file
-    // This test is a placeholder and should be implemented with a mock in real CI
-    expect(true).toBe(true);
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+    process.env = { ...env };
+  });
+
+  it.each(['GROQ_API_KEY', 'MCP_SERVER_URL'])('warns and continues if %s is missing', async (name) => {
+    delete process.env[name];
+    await expect(validateHealingDependencies()).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${name} is not set`));
+  });
+
+  it('does not warn when everything is configured', async () => {
+    await validateHealingDependencies();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

@@ -5,6 +5,7 @@
 import { logger } from '../utils/logger';
 import { LLMResponse } from '../types';
 import Groq from 'groq-sdk';
+import { DEFAULT_LLM_MODEL } from '../config/llm';
 
 const client = new Groq({
   apiKey: process.env.GROQ_API_KEY,
@@ -76,7 +77,7 @@ export class GherkinService {
     logger.info('📝 Gherkin Service: Converting test steps to Gherkin BDD format');
     
     try {
-      logger.debug('Using Groq Model:', process.env.LLM_MODEL || 'mixtral-8x7b-32768');
+      logger.debug('Using Groq Model:', process.env.LLM_MODEL || DEFAULT_LLM_MODEL);
 
       const userMessage = `Convert these test steps into proper Gherkin BDD format:
 
@@ -89,7 +90,7 @@ Remember:
 - Keep it business-readable
 - Output ONLY Gherkin, no other text`;
 
-      const model = process.env.LLM_MODEL || 'mixtral-8x7b-32768';
+      const model = process.env.LLM_MODEL || DEFAULT_LLM_MODEL;
       
       const response = await client.chat.completions.create({
         model: model,
@@ -148,7 +149,7 @@ Make the requested improvements while maintaining Gherkin format.
 Output ONLY the refined Gherkin.`;
 
       const response = await client.chat.completions.create({
-        model: process.env.LLM_MODEL || 'mixtral-8x7b-32768',
+        model: process.env.LLM_MODEL || DEFAULT_LLM_MODEL,
         messages: [
           {
             role: 'system',

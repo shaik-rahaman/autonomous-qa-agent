@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@playwright/test": ["support/qa-test.ts"],
+      "@helpers/*": ["helpers/*"],
+      "@data/*": ["data/*"]
+    }
+  }
+}

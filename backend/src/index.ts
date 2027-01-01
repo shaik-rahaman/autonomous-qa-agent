@@ -9,6 +9,7 @@ import jiraRoutes from './api/jira-routes';
 import { executorService } from './execution/executor-service';
 import { logger } from './utils/logger';
 import { initializePlaywrightBrowsers } from './execution/browser-setup';
+import { getRunArtifacts } from './execution/run-artifacts';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -36,28 +37,24 @@ app.use((req, res, next) => {
   next();
 });
 
-// Report endpoint - serve Playwright test reports
+// Report endpoint - serve the Playwright report of one run, including its traces and screenshots
+app.use('/report/:id', (req, res, next) => {
+  const reportDir = getRunArtifacts(req.params.id)?.reportDir;
+  if (!reportDir || !fs.existsSync(path.join(reportDir, 'index.html'))) return next();
+  // The report loads its data with relative links, which need the trailing slash
+  if (req.path === '/' && !req.originalUrl.split('?')[0].endsWith('/')) {
+    return res.redirect(`/report/${req.params.id}/`);
+  }
+  express.static(reportDir)(req, res, next);
+});
+
+// Shown when a run has no report
 app.get('/report/:id', (req, res) => {
   try {
     const { id } = req.params;
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) return res.status(400).json({ error: 'Invalid execution ID' });
     const execution = executorService.getExecution(id);
 
-    // Serve the Playwright HTML report from pw-ai-agents/playwright-report/index.html
-    // Use the resolved repo root from executorService so we don't rely on process.cwd()
-    const reportPath = path.join(executorService.getRepoRoot(), 'pw-ai-agents', 'playwright-report', 'index.html');
-    
-    if (execution && fs.existsSync(reportPath)) {
-      logger.debug(`Serving Playwright report from: ${reportPath}`);
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      const content = fs.readFileSync(reportPath, 'utf-8');
-      res.send(content);
-    } else {
-      // Return placeholder HTML when execution not found or report file not ready
-      if (!execution) {
-        logger.warn('Report not found for execution', id);
-      } else {
-        logger.warn(`Report file not found at: ${reportPath}`);
-      }
       // Return a placeholder HTML with execution summary instead of spinning placeholder
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(`
@@ -212,7 +209,6 @@ app.get('/report/:id', (req, res) => {
         </body>
         </html>
       `);
-    }
   } catch (error) {
     logger.error('Failed to retrieve report', error);
     res.status(500).json({ error: 'Failed to retrieve report' });

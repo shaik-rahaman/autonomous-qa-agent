@@ -22,11 +22,11 @@ export class JiraParser {
 
     // Try numbered list format first (1. 2. 3.)
     if (this.hasNumberedFormat(cleaned)) {
-      steps = this.parseNumberedSteps(cleaned);
+      steps = [...this.parseNumberedSteps(cleaned), ...this.parseExpectedResult(cleaned)];
     }
     // Try bullet point format (* - + •)
     else if (this.hasBulletFormat(cleaned)) {
-      steps = this.parseBulletSteps(cleaned);
+      steps = [...this.parseBulletSteps(cleaned), ...this.parseExpectedResult(cleaned)];
     }
     // Try acceptance criteria format (Given/When/Then or As a...)
     else if (this.hasAcceptanceCriteriaFormat(cleaned)) {
@@ -109,6 +109,14 @@ export class JiraParser {
     }
 
     return steps.length > 0 ? steps : [];
+  }
+
+  /**
+   * Keep an "Expected Result: ..." line written outside the list of steps
+   */
+  private static parseExpectedResult(text: string): string[] {
+    const match = text.match(/^\s*Expected\s+Results?\s*:\s*(\S.*)$/im);
+    return match ? [`Expected Result: ${match[1].trim()}`] : [];
   }
 
   /**

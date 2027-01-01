@@ -116,7 +116,7 @@ export const ExecuteScriptPanel = ({ onExecutionComplete }: ExecuteScriptPanelPr
       executionLogs.push('[START] Executing script...');
       setLogs([...logs, ...executionLogs]);
 
-      const response = await apiService.post<any>('/scripts/execute', {
+      const response = await apiService.executeScript<any>({
         script,
         url,
       });

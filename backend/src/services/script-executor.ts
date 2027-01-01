@@ -4,11 +4,11 @@
  * Reuses the existing Execution and Orchestration pipeline
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { logger } from '../utils/logger';
-import { FileManager } from '../utils/file-manager';
+import { isSafeSpecFileName } from '../utils/safe-names';
 
 export interface ExecuteScriptRequest {
   script: string;
@@ -100,7 +100,7 @@ export class ScriptExecutor {
    */
   private generateTempFileName(): string {
     const timestamp = Date.now();
-    const randomId = uuidv4().substring(0, 8);
+    const randomId = randomUUID().substring(0, 8);
     return `temp-${timestamp}-${randomId}.spec.ts`;
   }
 
@@ -391,6 +391,8 @@ export class ScriptExecutor {
    * Resolve the canonical path for a generated test file. Throws if not found.
    */
   resolveGeneratedTestPath(fileName: string): string {
+    if (!isSafeSpecFileName(fileName)) throw new Error('INVALID_TEST_FILE_NAME');
+
     // Prefer explicit map lookup (most reliable)
     const mapped = this.getSavedScriptPath(fileName);
     if (mapped && fs.existsSync(mapped)) return mapped;

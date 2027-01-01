@@ -631,52 +631,6 @@ export class CodeValidator {
   }
 
   /**
-   * Generate fallback valid Playwright test if code is invalid
-   * This ensures we always have a syntactically valid test
-   * Uses Playwright best practices: robust navigation waits instead of fixed sleeps
-   */
-  static generateFallbackTest(testSteps: string, url: string): string {
-    logger.warn('🔄 Generating fallback Playwright test due to validation failure');
-
-    // Create a safe, minimal test
-    const safeName = testSteps
-      .substring(0, 50)
-      .replace(/[^a-zA-Z0-9\s]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/\s/g, ' ')
-      .toLowerCase();
-
-    return `import { test, expect } from "@playwright/test";
-
-test("${safeName || 'Generated test'}", async ({ page }) => {
-  try {
-    // Navigate to the application
-    await page.goto("${url}", { waitUntil: "domcontentloaded", timeout: 60000 });
-    
-    // Test steps from: ${testSteps.substring(0, 100)}
-    // TODO: Add specific test assertions and interactions
-    
-    // Best practice example for interactive flows:
-    // 1. Interact with element (click, fill, etc.)
-    // 2. Wait for navigation or URL change if expected
-    // 3. Wait for page to stabilize (domcontentloaded or specific element)
-    // 4. Assert expected result
-    
-    // await page.getByRole("button", { name: /login/i }).click();
-    // await page.waitForURL(/dashboard/i, { timeout: 30000 });
-    // await page.waitForLoadState("domcontentloaded", { timeout: 30000 });
-    // await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible({ timeout: 10000 });
-    
-  } catch (error) {
-    console.error("Test failed:", error);
-    throw error;
-  }
-});
-`;
-  }
-
-  /**
    * Extract test name from code or steps
    */
   static extractTestName(code: string, testSteps: string): string {

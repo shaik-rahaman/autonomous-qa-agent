@@ -11,12 +11,24 @@
  * 7. Test passes after healing
  */
 
+import fs from 'fs';
+import path from 'path';
 import { scriptExecutor } from '../services/script-executor';
 import { executorService } from '../execution/executor-service';
 import { logger } from '../utils/logger';
 
 describe('Healing Lab Integration Test', () => {
   const testUrl = 'https://practice.expandtesting.com/login';
+  const scriptsDir = scriptExecutor.getGeneratedScriptsDirectory();
+  const mapFile = path.join(scriptsDir, '.script-map.json');
+  const originalMap = fs.readFileSync(mapFile);
+  const created: string[] = [];
+
+  // Remove only what these tests wrote
+  afterAll(() => {
+    for (const fileName of created) fs.rmSync(path.join(scriptsDir, fileName), { force: true });
+    fs.writeFileSync(mapFile, originalMap);
+  });
   
   it('FIX 7: Should execute complete healing flow from injection to retry pass', async () => {
     // Step 1: Generate healing lab script with injected failure
@@ -55,8 +67,11 @@ test('Healing Lab Test - Injected Failure', async ({ page }) => {
     console.log(`[TEST] Injected selector: ${executeResult.injectedSelector}`);
     
     expect(executeResult.success).toBe(true);
+    created.push(executeResult.fileName);
     expect(executeResult.fileName).toBeTruthy();
-    expect(executeResult.injectedSelector).toBe("[name='asdfdpassword']");
+    // The lab corrupts the first locator of the script
+    const injected = executeResult.injectedSelector!;
+    expect(injected).toMatch(/asdf/);
 
     // Step 2: Execute initial test (should reach injected locator before failing)
     console.log('\n[TEST] Step 2: Executing initial test...');
@@ -66,7 +81,7 @@ test('Healing Lab Test - Injected Failure', async ({ page }) => {
     console.log(`[TEST] lastReachedLocator: ${(initialResult as any).lastReachedLocator}`);
     
     // SUCCESS CRITERIA: Reached locator must be captured
-    expect((initialResult as any).lastReachedLocator).toBe("[name='asdfdpassword']");
+    expect((initialResult as any).lastReachedLocator.replace(/["']/g, '')).toBe(injected.replace(/["']/g, ''));
     console.log(`[TEST] ✅ SUCCESS: lastReachedLocator captured from execution output`);
 
     // Step 3: Verify healing logs contain expected messages
@@ -119,6 +134,7 @@ test('Minimal Healing Test', async ({ page }) => {
     });
 
     expect(result.success).toBe(true);
+    created.push(result.fileName);
 
     // Verify script directory is correctly resolved
     const resolvedPath = scriptExecutor.resolveGeneratedScriptPath(result.fileName!);

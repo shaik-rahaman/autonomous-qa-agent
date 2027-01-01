@@ -37,6 +37,7 @@ export default function App() {
     setExecutionResults,
     executionId,
     clearLogs,
+    reportUrl,
     setReportUrl,
     setHealed,
     setReused,
@@ -120,7 +121,7 @@ export default function App() {
 
         appendLog(`[POLL] Status: ${result.status}`);
 
-        if (result.status === 'passed' || result.status === 'failed') {
+        if (result.status === 'passed' || result.status === 'failed' || result.status === 'error') {
           isCompleted = true;
           setExecutionStatus(result.status);
           setExecutionResults(result.results);
@@ -237,6 +238,7 @@ export default function App() {
       appendLog('[INFO] Executing test...');
       const response = await apiService.executeTest({
         fileName: scriptFileName, // Use actual generated file name
+        url: testUrl.trim() || undefined,
       });
 
       setExecutionId(response.id);
@@ -453,7 +455,10 @@ export default function App() {
                 {activeTab === 'report' && (
                   <div className="flex flex-col w-full h-full overflow-hidden">
                     <TestStatusSummary isLoading={isLoading} />
-                    <TestReportHeader isLoading={isLoading} />
+                    <TestReportHeader
+                      isLoading={isLoading}
+                      onFullscreen={() => (reportUrl ? window.open(reportUrl, '_blank') : toast.error('No report available yet'))}
+                    />
                   </div>
                 )}
               </div>

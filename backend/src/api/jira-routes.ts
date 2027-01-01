@@ -5,11 +5,17 @@
 
 import { Router, Request, Response } from 'express';
 import { logger } from '../utils/logger';
-import { JiraClient } from '../jira/jira.client';
+import { JiraApiError, JiraClient } from '../jira/jira.client';
 import { JiraMapper } from '../jira/jira.mapper';
 import { JiraIssue } from '../types';
 
 const router = Router();
+
+/** 400 for a request Jira rejected as invalid, 503 when unconfigured, 502 for other Jira failures. */
+function errorStatus(error: unknown): number {
+  if (!(error instanceof JiraApiError)) return 500;
+  return error.status === 400 || error.status === 503 ? error.status : 502;
+}
 
 /**
  * POST /jira/test-connection
@@ -53,7 +59,7 @@ router.post('/jira/fetch-issue', async (req: Request, res: Response) => {
     }
 
     // Validate issue key format (should be PROJECT-NUMBER)
-    const issueKeyPattern = /^[A-Z]+-\d+$/;
+    const issueKeyPattern = /^[A-Z][A-Z0-9_]+-\d+$/;
     if (!issueKeyPattern.test(issueKey.trim())) {
       return res.status(400).json({
         error: 'Invalid issue key format',
@@ -63,14 +69,15 @@ router.post('/jira/fetch-issue', async (req: Request, res: Response) => {
     }
 
     logger.info(`Fetching issue: ${issueKey}`);
+    const startedAt = Date.now();
 
     // Fetch issue from Jira
-    const issue = await JiraClient.getIssue(issueKey);
+    const issue = await JiraClient.getIssue(issueKey.trim());
     if (!issue) {
       return res.status(404).json({
         success: false,
-        error: `Issue ${issueKey} not found or authentication failed`,
-        details: 'Check: 1) Issue key exists in JIRA, 2) JIRA_API_TOKEN is valid, 3) User has permission to see the issue',
+        error: `Issue ${issueKey} not found`,
+        details: 'Check that the issue key exists and that the configured user has permission to see it',
         timestamp: new Date().toISOString(),
       });
     }
@@ -109,7 +116,7 @@ router.post('/jira/fetch-issue', async (req: Request, res: Response) => {
         contentSource: transformed.normalizationMethod === 'llm' ? 'LLM Enhanced' : 'Parsed',
         complexityScore: normalizedStepsArray.length || transformed.rawContent.split('\n').length,
         usedLLMNormalization: transformed.normalizationMethod === 'llm',
-        processingTime: Math.random() * 100 | 0, // Mock processing time
+        processingTime: Date.now() - startedAt,
       },
       timestamp: new Date().toISOString(),
     };
@@ -122,9 +129,9 @@ router.post('/jira/fetch-issue', async (req: Request, res: Response) => {
     res.json(response_data);
   } catch (error) {
     logger.error('Failed to fetch and transform Jira issue', error);
-    res.status(500).json({
+    res.status(errorStatus(error)).json({
       success: false,
-      error: 'Failed to fetch Jira issue',
+      error: error instanceof JiraApiError ? error.message : 'Failed to fetch Jira issue',
       message: error instanceof Error ? error.message : 'Unknown error',
       timestamp: new Date().toISOString(),
     });
@@ -174,9 +181,9 @@ router.post('/jira/fetch-issues', async (req: Request, res: Response) => {
     });
   } catch (error) {
     logger.error('Failed to fetch and transform Jira issues', error);
-    res.status(500).json({
+    res.status(errorStatus(error)).json({
       success: false,
-      error: 'Failed to fetch Jira issues',
+      error: error instanceof JiraApiError ? error.message : 'Failed to fetch Jira issues',
       message: error instanceof Error ? error.message : 'Unknown error',
     });
   }
@@ -227,9 +234,9 @@ router.post('/jira/search', async (req: Request, res: Response) => {
     });
   } catch (error) {
     logger.error('Failed to search Jira issues', error);
-    res.status(500).json({
+    res.status(errorStatus(error)).json({
       success: false,
-      error: 'Failed to search Jira',
+      error: error instanceof JiraApiError ? error.message : 'Failed to search Jira',
       message: error instanceof Error ? error.message : 'Unknown error',
     });
   }

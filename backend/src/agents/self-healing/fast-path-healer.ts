@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { DOMResponse } from '../../types';
 
 interface FastPathResult {
   selector: string;
@@ -34,29 +35,46 @@ function similarityScore(a: string, b: string): number {
   return Math.max(0, Math.min(1, (longer.length - dist) / longer.length));
 }
 
-export async function fastPathHeal(failedSelector: string, targetUrl: string, timeoutMs = 3000): Promise<FastPathResult | null> {
+interface Candidate {
+  name: string;
+  id: string;
+  placeholder: string;
+  'aria-label': string;
+  'data-testid': string;
+  class: string;
+}
+
+async function readCandidates(targetUrl: string, timeoutMs: number): Promise<Candidate[]> {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(5000, timeoutMs) });
+    return await page.$$eval('input,textarea,select,button,[data-testid]', (els) =>
+      els.map((el) => ({
+        name: el.getAttribute('name') || '',
+        id: el.id || '',
+        placeholder: el.getAttribute('placeholder') || '',
+        'aria-label': el.getAttribute('aria-label') || '',
+        'data-testid': el.getAttribute('data-testid') || '',
+        class: el.getAttribute('class') || '',
+      }))
+    );
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function fastPathHeal(failedSelector: string, targetUrl: string, timeoutMs = 3000, failurePage?: DOMResponse | null): Promise<FastPathResult | null> {
   // Only handle simple selector forms
   const attrMatch = failedSelector.match(/^\[([a-zA-Z0-9\-]+)=['"]([^'\"]+)['"]\]$/);
   const idMatch = failedSelector.match(/^#([a-zA-Z0-9_\-]+)$/);
   const classMatch = failedSelector.match(/^\.([a-zA-Z0-9_\-\.]+)$/);
   if (!attrMatch && !idMatch && !classMatch) return null;
 
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage();
   try {
-    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(5000, timeoutMs) });
-    // Collect candidate elements
-    const candidates = await page.$$eval('input,textarea,select,button,[data-testid]', (els) => {
-      return els.map((el: any) => ({
-        tag: el.tagName.toLowerCase(),
-        name: el.getAttribute('name') || '',
-        id: el.id || '',
-        placeholder: el.getAttribute('placeholder') || '',
-        aria: el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || '',
-        testid: el.getAttribute('data-testid') || '',
-        classes: el.className || '',
-      }));
-    });
+    const candidates = failurePage
+      ? failurePage.elements.flatMap((el) => (el.attributes ? [el.attributes as unknown as Candidate] : []))
+      : await readCandidates(targetUrl, timeoutMs);
 
     let best: { selector: string; score: number } | null = null;
 
@@ -77,8 +95,8 @@ export async function fastPathHeal(failedSelector: string, targetUrl: string, ti
     } else if (classMatch) {
       const value = classMatch[1];
       for (const c of candidates) {
-        const score = similarityScore(value.toLowerCase(), String(c.classes || '').toLowerCase());
-        if (!best || score > best.score) best = { selector: `.${c.classes.split(' ')[0] || ''}`, score };
+        const score = similarityScore(value.toLowerCase(), String(c.class || '').toLowerCase());
+        if (!best || score > best.score) best = { selector: `.${c.class.split(' ')[0] || ''}`, score };
       }
     }
 
@@ -88,8 +106,5 @@ export async function fastPathHeal(failedSelector: string, targetUrl: string, ti
     return null;
   } catch (e) {
     return null;
-  } finally {
-    try { await page.close(); } catch (e) {}
-    try { await browser.close(); } catch (e) {}
   }
 }

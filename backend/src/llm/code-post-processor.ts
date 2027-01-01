@@ -19,38 +19,15 @@ export function postProcessGeneratedCode(code: string): PostProcessResult {
   let modified = false;
   let processedCode = code;
 
-  // FIX 1: Replace weak Dashboard text selectors with strong heading selector
-  const dashboardWeakPatterns = [
-    /page\.getByText\s*\(\s*\/Dashboard\/i\s*\)/g,
-    /page\.getByText\s*\(\s*["']Dashboard["']\s*\)/g,
-    /getByText\s*\(\s*\/Dashboard\/i\s*\)/g,
-    /getByText\s*\(\s*["']Dashboard["']\s*\)/g,
-  ];
+  // FIX 1 runs after FIX 2 and FIX 3 because it rewrites the text they look for
 
-  for (const pattern of dashboardWeakPatterns) {
-    if (pattern.test(processedCode)) {
-      const match = processedCode.match(pattern);
-      if (match) {
-        fixes.push(`Replaced weak selector: ${match[0]} → page.getByRole("heading", { name: "Dashboard" })`);
-        processedCode = processedCode.replace(
-          pattern,
-          'page.getByRole("heading", { name: "Dashboard" })'
-        );
-        modified = true;
-      }
-    }
-  }
-
-  // FIX 2: Fix incomplete variable assignments for Dashboard
-  // Before: const dashboard = page.getByText(/Dashboard/i);
-  // After: removed and use direct expect
-  const varAssignmentPattern = /const\s+\w+\s*=\s*page\.getByText\s*\(\s*\/Dashboard\/i\s*\)\s*;\s*\n\s*await\s+expect\s*\(\s*\w+\s*\)\.toBeVisible\(\)\s*;/g;
-  if (varAssignmentPattern.test(processedCode)) {
-    fixes.push(`Replaced variable assignment pattern with direct strong selector`);
-    processedCode = processedCode.replace(
-      varAssignmentPattern,
-      'await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible({ timeout: 10000 });'
-    );
+  // FIX 2: Collapse "const x = page.getByText(/Dashboard/i); await expect(x).toBeVisible();"
+  // into one statement, which the fixes below then strengthen
+  const varAssignmentPattern = /const\s+(\w+)\s*=\s*(page\.getByText\s*\(\s*\/Dashboard\/i\s*\))\s*;\s*\n\s*await\s+expect\s*\(\s*\1\s*\)\.toBeVisible\(\)\s*;/;
+  const varAssignment = processedCode.match(varAssignmentPattern);
+  if (varAssignment && processedCode.match(new RegExp(`(?<=const\\s+|[(;\\s])${varAssignment[1]}\\s*[=).]`, 'g'))?.length === 2) {
+    processedCode = processedCode.replace(varAssignmentPattern, 'await expect($2).toBeVisible();');
+    fixes.push('Replaced variable assignment pattern with direct strong selector');
     modified = true;
   }
 
@@ -75,6 +52,28 @@ export function postProcessGeneratedCode(code: string): PostProcessResult {
         
         processedCode = processedCode.replace(dashboardCheckPattern, replacement);
         fixes.push(`Added proper post-login validation pattern (waitForURL + networkidle + strong selector)`);
+        modified = true;
+      }
+    }
+  }
+
+  // FIX 1: Replace weak Dashboard text selectors with strong heading selector
+  const dashboardWeakPatterns = [
+    /page\.getByText\s*\(\s*\/Dashboard\/i\s*\)/g,
+    /page\.getByText\s*\(\s*["']Dashboard["']\s*\)/g,
+    /getByText\s*\(\s*\/Dashboard\/i\s*\)/g,
+    /getByText\s*\(\s*["']Dashboard["']\s*\)/g,
+  ];
+
+  for (const pattern of dashboardWeakPatterns) {
+    if (pattern.test(processedCode)) {
+      const match = processedCode.match(pattern);
+      if (match) {
+        fixes.push(`Replaced weak selector: ${match[0]} → page.getByRole("heading", { name: "Dashboard" })`);
+        processedCode = processedCode.replace(
+          pattern,
+          'page.getByRole("heading", { name: "Dashboard" })'
+        );
         modified = true;
       }
     }

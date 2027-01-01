@@ -21,6 +21,22 @@ export class LocatorExtractionBug extends Error {
   }
 }
 
+/** Playwright prints locator('[name=\'x\']'); the selector itself has no backslashes. */
+export function unescapeQuotes(selector: string): string {
+  return selector.replace(/\\(["'`])/g, '$1');
+}
+
+/**
+ * Removes the source lines Playwright prints around a failure ("> 12 |  await page.goto(...)").
+ * They show neighbouring statements, which say nothing about what failed.
+ */
+export function withoutCodeFrame(output: string): string {
+  return output
+    .split('\n')
+    .filter((line) => !/^\s*>?\s*\d*\s*\|/.test(line.replace(/\x1B\[[0-9;]*m/g, '')))
+    .join('\n');
+}
+
 /**
  * Extract the actual failed locator from Playwright error message or error object
  * Supports: locator.fill, locator.click, locator.type, locator.check, locator.selectOption, locator.hover
@@ -170,7 +186,7 @@ export function extractFailedLocator(errorInput: any, errorObject?: any): string
   if (waitingForMatch && waitingForMatch[1]) {
     let extracted = waitingForMatch[1].trim();
     if ((extracted.startsWith('"') && extracted.endsWith('"')) || (extracted.startsWith('\'') && extracted.endsWith('\''))) {
-      extracted = extracted.slice(1, -1);
+      extracted = unescapeQuotes(extracted.slice(1, -1));
     }
     extracted = extracted.trim();
     if (isValidSelector(extracted)) {
@@ -185,7 +201,7 @@ export function extractFailedLocator(errorInput: any, errorObject?: any): string
   if (locatorDirectMatch && locatorDirectMatch[1]) {
     let extracted = locatorDirectMatch[1].trim();
     if ((extracted.startsWith('"') && extracted.endsWith('"')) || (extracted.startsWith('\'') && extracted.endsWith('\''))) {
-      extracted = extracted.slice(1, -1);
+      extracted = unescapeQuotes(extracted.slice(1, -1));
     }
     extracted = extracted.trim();
     if (isValidSelector(extracted)) {
