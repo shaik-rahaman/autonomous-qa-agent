@@ -96,7 +96,7 @@ export class JiraMapper {
    * 2. Description
    * 3. Summary (fallback)
    */
-  private static extractRawContent(issue: JiraIssue): string {
+  static extractRawContent(issue: JiraIssue): string {
     // Try acceptance criteria first, if this Jira site has a field for it
     const criteriaField = getAcceptanceCriteriaField();
     if (criteriaField) {

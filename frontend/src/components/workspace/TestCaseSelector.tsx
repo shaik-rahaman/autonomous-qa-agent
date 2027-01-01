@@ -3,6 +3,7 @@ import { toast } from 'react-hot-toast';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { apiService } from '@/utils/api-client';
+import { GenerationPanel } from './GenerationPanel';
 
 interface SelectProps {
   label: string;
@@ -159,11 +160,10 @@ export const TestCaseSelector = () => {
           >
             {isFetchingSteps ? 'Reading steps…' : 'Use steps in Test Input'}
           </button>
-          {selected.length > 1 && (
-            <p className="text-xs text-gray-400">Scripts are generated one test case at a time. Select a single test case to use its steps.</p>
-          )}
         </>
       )}
+
+      <GenerationPanel />
     </div>
   );
 };

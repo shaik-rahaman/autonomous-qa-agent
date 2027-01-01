@@ -1,9 +1,11 @@
 import { getApplicationField, getTestCaseJql } from '../config/jira-mapping';
 import { JiraApiError, JiraClient, JiraField } from '../jira/jira.client';
+import { JiraMapper } from '../jira/jira.mapper';
 import { JiraIssue } from '../types';
 import {
   Applications,
   Project,
+  TestCaseDetails,
   TestCaseFilter,
   TestCaseList,
   TestCaseSummary,
@@ -59,6 +61,11 @@ export class JiraProvider implements TestManagementProvider {
       testCases: issues.slice(0, MAX_TEST_CASES).map(toTestCase),
       truncated: issues.length > MAX_TEST_CASES,
     };
+  }
+
+  async getTestCase(key: string): Promise<TestCaseDetails | null> {
+    const issue = await JiraClient.getIssue(key);
+    return issue && { key: issue.key, summary: issue.summary, content: JiraMapper.extractRawContent(issue) };
   }
 }
 

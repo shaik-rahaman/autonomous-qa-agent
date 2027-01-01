@@ -4,6 +4,7 @@
  * (No versioning - files are overwritten if they already exist)
  */
 
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { logger } from './logger';
@@ -22,6 +23,27 @@ const SCRIPTS_DIR = path.join(GENERATED_TESTS_DIR, 'scripts');
 interface FileVersion {
   metadata: FileMetadata;
   code: string;
+}
+
+const checksum = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** Ends the file with a checksum, which shows later whether someone edited it. */
+function withChecksum(content: string, comment: string): string {
+  const text = `${content.trimEnd()}\n`;
+  return `${text}${comment} checksum: ${checksum(text)}\n`;
+}
+
+/** Copies a file that differs from what was generated. The copy's name keeps Playwright from running it. */
+function backUpIfEdited(filePath: string): string[] {
+  if (!fs.existsSync(filePath)) return [];
+  const saved = fs.readFileSync(filePath, 'utf-8');
+  const [, text, sum] = saved.match(/^([\s\S]*\n)(?:\/\/|#) checksum: (\w+)\n$/) || [];
+  if (text !== undefined && checksum(text) === sum) return [];
+
+  const backup = `${filePath}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`;
+  fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL);
+  logger.warn(`${path.basename(filePath)} was edited. Kept as ${path.basename(backup)}`);
+  return [path.basename(backup)];
 }
 
 export class FileManager {
@@ -67,6 +89,25 @@ export class FileManager {
       filePath: path.relative(process.cwd(), filePath),
       version: 1,
     };
+  }
+
+  /**
+   * Save a script that has already been checked, with its Gherkin file.
+   * Files of an earlier generation are replaced. A file edited since then is backed up first.
+   */
+  static saveCheckedTest(baseName: string, code: string, gherkin: string): { fileName: string; code: string; backups: string[] } {
+    const fileName = `${baseName}.spec.ts`;
+    if (!isSafeSpecFileName(fileName)) throw new Error(`Invalid test file name: ${fileName}`);
+    this.ensureDirectoriesExist();
+
+    const files = [
+      { filePath: path.join(SCRIPTS_DIR, fileName), content: withChecksum(code, '//') },
+      { filePath: path.join(GHERKIN_DIR, `${baseName}.feature`), content: withChecksum(gherkin, '#') },
+    ];
+    // Every backup is made before anything is replaced
+    const backups = files.flatMap(({ filePath }) => backUpIfEdited(filePath));
+    files.forEach(({ filePath, content }) => fs.writeFileSync(filePath, content, 'utf-8'));
+    return { fileName, code: files[0].content, backups };
   }
 
   /**

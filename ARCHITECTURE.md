@@ -35,7 +35,8 @@ flowchart TB
 | `backend/src/api/` | HTTP routes |
 | `backend/src/jira/` | Jira client, issue mapper and step parser |
 | `backend/src/providers/` | `TestManagementProvider` interface and its Jira implementation |
-| `backend/src/agent/` | Generation: steps to Gherkin and Playwright code |
+| `backend/src/agent/` | Generation from typed steps: Gherkin and Playwright code |
+| `backend/src/jobs/` | Background generation for one or more Jira test cases, and the checks on each script |
 | `backend/src/agents/self-healing/` | Error classification, selector suggestions and healing pipeline |
 | `backend/src/orchestrator/` | Run, heal and retry sequence |
 | `backend/src/execution/` | Runs Playwright and stores results |
@@ -54,12 +55,27 @@ Each run writes its report, results and failure page to `pw-ai-agents/runs/<exec
 
 `runWithLangChain` is a fixed sequence. It uses LangChain tool wrappers, but no model decides the order of steps. `MCPClient` does not connect to an MCP server; `MCP_SERVER_URL` is stored but unused.
 
+### Generating from Jira test cases
+
+`POST /api/jobs/generate` takes issue keys and a start URL, and returns at once. `GenerationJobs` then handles one test case at a time, so a failure does not stop the others:
+
+1. `readTestSteps` reads the listed steps and expected results, without rewording, merging or dropping any. A test case without listed steps fails.
+2. `MCPClient` reads the start page once per job. If it cannot be read, nothing is generated.
+3. The LLM writes only the code inside each step. `buildSpec` writes the rest: one `test.step` per Jira step, titled with Jira's wording.
+4. `buildSpec` rejects the script if a step has no code, an expected result is not checked, a typed value is not in Jira, a failure could be hidden, or it does not compile against `pw-ai-agents`. The LLM gets one more attempt with the reasons.
+5. Only an accepted script is saved, as `<issue key>.spec.ts`, with a `.feature` file built directly from the Jira steps. Each file ends with a checksum. If an existing file was edited since it was generated, it is first copied to a `.bak` file beside it, and the UI says so.
+
+- **Test data:** a value Jira does not state, such as a password, becomes `testData("PASSWORD")`. It is read from `TEST_DATA_PASSWORD` in `backend/.env` when the script runs.
+- **Later pages:** only the start page is inspected. Steps that use elements not found there are listed for a person to check.
+
+Generating from text typed into Test Input still uses `POST /api/generate-test` and `AgentExecutor`.
+
 ### Reusable services
 
 | Service | Use in the target platform |
 |---|---|
 | `JiraClient`, `JiraMapper`, `JiraParser` | Wrapped by the Jira provider |
-| `AgentExecutor`, `GherkinService`, `LLMService`, `CodeValidator` | Called once per test case by the generation job |
+| `AgentExecutor`, `GherkinService`, `LLMService`, `CodeValidator` | Remain for generation from typed steps |
 | `runWithLangChain`, `executorService` | Called once per test case by the execution job |
 | Healing pipeline and `ErrorClassifier` | Supply proposed fixes for review |
 | Existing UI panels, `useTestAgent`, `apiService` | Remain, with a new workspace beside them |
@@ -119,14 +135,15 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 
 | Area | Limitation |
 |---|---|
-| Selection | Steps can be loaded for one selected test case at a time. Bulk generation is planned for Phase 3 |
+| Generation jobs | Progress is held in memory and is lost when the backend restarts. Saved scripts remain. Job history is planned for Phase 4 |
+| Generation jobs | An accepted script compiles and covers every step, but only running it proves that its selectors work |
 | Healing | An assertion failure can also be healed, which can hide a real defect. Planned for Phase 5 |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Healing | Healed scripts are temporary copies; the original is not updated |
 | Execution | The UI waits up to 15 minutes on one request for a run. Background runs are planned for Phase 4 |
 | Storage | Results are held in memory, with a partial copy in `/tmp` |
-| Generation | If the page cannot be read, code is generated without page elements, so selectors may be wrong |
-| Generation | URLs and credentials are written into generated specs |
+| Generation from typed steps | If the page cannot be read, code is generated without page elements, so selectors may be wrong |
+| Generation from typed steps | URLs and credentials are written into generated specs, and steps may be reworded |
 | Access | There is no authentication. The service is suitable only for a trusted local machine |
 
 ### Tests
@@ -149,7 +166,7 @@ flowchart TB
   TMP -.future.-> TR[TestRail]
 
   API --> Q[Job queue]
-  Q --> GEN[Existing AgentExecutor]
+  Q --> GEN[Test case generator]
   Q --> RUN[Existing runWithLangChain]
 
   API --> REV[Review service]
@@ -177,7 +194,7 @@ flowchart TB
 
 ### API changes
 
-Existing routes keep their paths. The `/api/jira/` routes below are built; the rest are planned:
+Existing routes keep their paths. The `/api/jira/` and generation job routes below are built; the rest are planned:
 
 | Route | Purpose |
 |---|---|
@@ -189,6 +206,7 @@ Existing routes keep their paths. The `/api/jira/` routes below are built; the r
 | `POST /api/jobs/generate` | Generate for one or more test cases |
 | `POST /api/jobs/execute` | Run one or more specs |
 | `GET /api/jobs/:id` | Progress for each test case |
+| `GET /api/jobs/:id/scripts/:key` | Script and Gherkin of one test case |
 | `POST /api/jobs/:id/cancel` | Cancel a job |
 | `GET /api/reviews` | Items waiting for review |
 | `POST /api/reviews/:id/approve` and `/reject` | Record a decision |
@@ -217,9 +235,9 @@ No existing folder is moved or renamed.
 |---|---|
 | 0 (done) | Discovery and this document |
 | 1 (done) | Foundation: fix the known limitations that block later phases; add CI |
-| 2 (in review) | Jira provider and Project → Application → Module → Test case selection |
-| 3 | STAGE/UAT environments, run store and bulk generation |
-| 4 | Individual and bulk execution, with progress, cancel and retry |
+| 2 (done) | Jira provider and Project → Application → Module → Test case selection |
+| 3 (in review) | Bulk generation from Jira test cases |
+| 4 | STAGE/UAT environment selection and job history (the run store), both moved here from Phase 3. Individual and bulk execution, with progress, cancel and retry |
 | 5 | Healing classification, diffs and human review |
 | 6 | GitHub branch, commit and pull request |
 | 7 | Readiness for multiple users: authentication, roles and audit history |
