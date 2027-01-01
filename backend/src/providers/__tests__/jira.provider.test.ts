@@ -1,0 +1,102 @@
+import { JiraClient } from '../../jira/jira.client';
+import { JiraProvider } from '../jira.provider';
+
+const get = jest.fn();
+const provider = new JiraProvider();
+const ok = (data: unknown) => ({ status: 200, data });
+const select = { id: 'customfield_50', name: 'Application', custom: true, schema: { type: 'option' } };
+const jql = () => get.mock.calls.find((c) => c[0] === '/search/jql')![1].params.jql;
+
+/** Answers each Jira path with the given data. */
+function jira(answers: Record<string, unknown>) {
+  get.mockImplementation(async (path: string) => {
+    if (!(path in answers)) throw new Error(`Unexpected Jira call: ${path}`);
+    return ok(answers[path]);
+  });
+}
+
+beforeEach(() => {
+  get.mockReset();
+  delete process.env.JIRA_APPLICATION_FIELD;
+  delete process.env.JIRA_TEST_CASE_JQL;
+  Object.assign(JiraClient as any, { instance: { get }, initialized: true });
+});
+
+it('lists projects from every page', async () => {
+  get
+    .mockResolvedValueOnce(ok({ isLast: false, values: [{ key: 'GEN', name: 'General', id: '1' }] }))
+    .mockResolvedValueOnce(ok({ isLast: true, values: [{ key: 'SUP', name: 'Support', id: '2' }] }));
+  expect(await provider.listProjects()).toEqual([{ key: 'GEN', name: 'General' }, { key: 'SUP', name: 'Support' }]);
+  expect(get.mock.calls.map((c) => c[1].params.startAt)).toEqual([0, 1]);
+});
+
+it('lists Jira components as modules, and none when the project has none', async () => {
+  jira({ '/project/SUP/components': [{ name: 'Login' }], '/project/GEN/components': [] });
+  expect(await provider.listModules('SUP')).toEqual(['Login']);
+  expect(await provider.listModules('GEN')).toEqual([]);
+});
+
+describe('applications', () => {
+  it('are not offered when no field is configured', async () => {
+    expect(await provider.listApplications('GEN')).toEqual({ configured: false, values: [] });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it.each(['application', 'customfield_50'])('are the distinct values in use, with the field given as %s', async (name) => {
+    process.env.JIRA_APPLICATION_FIELD = name;
+    const issue = (value: unknown) => ({ key: 'GEN-1', fields: { customfield_50: value } });
+    jira({ '/field': [select], '/search/jql': { issues: [issue({ value: 'Web' }), issue({ value: 'App' }), issue([{ value: 'Web' }])] } });
+    expect(await provider.listApplications('GEN')).toEqual({ configured: true, values: ['App', 'Web'] });
+    expect(jql()).toBe('project = "GEN" AND (labels = "test-case") AND cf[50] IS NOT EMPTY');
+  });
+
+  it.each([
+    ['missing', [], /no such custom field/],
+    ['ambiguous', [select, { ...select, id: 'customfield_51' }], /customfield_50, customfield_51/],
+    ['free text', [{ ...select, schema: { type: 'string' } }], /cannot be used/],
+  ])('report a %s field', async (_case, fields, message) => {
+    process.env.JIRA_APPLICATION_FIELD = 'Application';
+    jira({ '/field': fields });
+    await expect(provider.listApplications('GEN')).rejects.toThrow(message);
+  });
+});
+
+describe('test cases', () => {
+  const issue = { key: 'GEN-28', fields: { summary: 'Login', status: { name: 'To Do' }, priority: { name: 'High' }, components: [{ name: 'Auth' }] } };
+
+  it('are the issues with the test-case label', async () => {
+    jira({ '/search/jql': { issues: [issue] } });
+    expect(await provider.listTestCases({ projectKey: 'GEN' })).toEqual({
+      testCases: [{ key: 'GEN-28', summary: 'Login', status: 'To Do', priority: 'High', modules: ['Auth'] }],
+      truncated: false,
+    });
+    expect(jql()).toBe('project = "GEN" AND (labels = "test-case") ORDER BY key ASC');
+  });
+
+  it('can be filtered by application and module, with quotes escaped', async () => {
+    process.env.JIRA_APPLICATION_FIELD = 'Application';
+    jira({ '/field': [select], '/search/jql': { issues: [] } });
+    await provider.listTestCases({ projectKey: 'GEN', application: 'Web', module: 'a" OR project = "X' });
+    expect(jql()).toBe('project = "GEN" AND (labels = "test-case") AND cf[50] = "Web" AND component = "a\\" OR project = \\"X" ORDER BY key ASC');
+  });
+
+  it('can be identified by other JQL', async () => {
+    process.env.JIRA_TEST_CASE_JQL = 'labels = a OR labels = b';
+    jira({ '/search/jql': { issues: [] } });
+    await provider.listTestCases({ projectKey: 'GEN' });
+    expect(jql()).toContain('AND (labels = a OR labels = b) ORDER');
+  });
+
+  it('say when there are more than can be listed', async () => {
+    get.mockImplementation(async (_path, { params }) =>
+      ok({ issues: Array.from({ length: params.maxResults }, () => issue), nextPageToken: `${params.nextPageToken || ''}x` })
+    );
+    const list = await provider.listTestCases({ projectKey: 'GEN' });
+    expect(list.testCases).toHaveLength(500);
+    expect(list.truncated).toBe(true);
+  });
+
+  it('cannot be filtered by application when none is configured', async () => {
+    await expect(provider.listTestCases({ projectKey: 'GEN', application: 'Web' })).rejects.toMatchObject({ status: 400 });
+  });
+});

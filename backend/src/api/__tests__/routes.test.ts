@@ -51,3 +51,29 @@ it.each([[401, 502], [400, 400], [503, 503]])('Jira error %i becomes %i, not an 
   expect(response.status).toBe(expected);
   expect(JSON.stringify(response.data)).toContain('Jira said no');
 });
+
+describe('workspace lookups', () => {
+  it('GET /jira/projects lists projects', async () => {
+    jest.spyOn(JiraClient, 'listProjects').mockResolvedValue([{ key: 'GEN', name: 'General' }]);
+    expect((await http.get('/jira/projects')).data).toEqual({ projects: [{ key: 'GEN', name: 'General' }] });
+  });
+
+  it('GET /jira/test-cases passes the filters on', async () => {
+    const search = jest.spyOn(JiraClient, 'searchIssues').mockResolvedValue([]);
+    const response = await http.get('/jira/test-cases', { params: { project: 'GEN', module: 'Log in & out' } });
+    expect(response.data).toEqual({ testCases: [], truncated: false });
+    expect(search.mock.calls[0][0]).toContain('component = "Log in & out"');
+  });
+
+  it.each(['/jira/test-cases', '/jira/test-cases?project=a"b', '/jira/projects/a%22b/modules', '/jira/projects/x/applications'])(
+    'GET %s is rejected without a valid project key',
+    async (path) => expect((await http.get(path)).status).toBe(400)
+  );
+
+  it('reports a Jira failure instead of an empty list', async () => {
+    jest.spyOn(JiraClient, 'listComponents').mockRejectedValue(new JiraApiError('Jira said no', 401));
+    const response = await http.get('/jira/projects/GEN/modules');
+    expect(response.status).toBe(502);
+    expect(response.data).toEqual({ error: 'Jira said no' });
+  });
+});

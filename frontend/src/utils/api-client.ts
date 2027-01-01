@@ -134,6 +134,17 @@ export const apiService = {
   },
 
   /**
+   * Generic GET method for any endpoint
+   */
+  async get<T>(path: string, params?: Record<string, string | undefined>): Promise<T> {
+    try {
+      return (await apiClient.get<T>(path, { params })).data;
+    } catch (error) {
+      throw handleError(error as AxiosError);
+    }
+  },
+
+  /**
    * Generic POST method for any endpoint
    */
   async post<T>(path: string, data: unknown, timeout = 120000): Promise<T> {

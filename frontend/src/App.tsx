@@ -13,6 +13,7 @@ import { TestStatusSummary } from '@/components/TestStatusSummary';
 import { TestReportHeader } from '@/components/TestReportHeader';
 import { ExecuteScriptPanel } from '@/components/ExecuteScriptPanel';
 import { SelfHealingLab } from '@/components/SelfHealingLab';
+import { TestCaseSelector } from '@/components/workspace/TestCaseSelector';
 
 type TabType = 'logs' | 'report';
 type FeatureType = 'jira' | 'execute-script' | 'healing-lab';
@@ -321,6 +322,13 @@ export default function App() {
           {/* Show Jira Integration controls only for Jira feature */}
           {activeFeature === 'jira' && (
             <>
+              {/* Test Case Selection Card */}
+              <div className="bg-gray-800 rounded-2xl shadow-md border border-gray-700 p-5 flex-shrink-0">
+                <h2 className="text-base font-bold text-white">Select Test Cases</h2>
+                <p className="text-xs text-gray-400 font-medium mt-0.5 mb-4">Choose from your Jira projects</p>
+                <TestCaseSelector />
+              </div>
+
               {/* Jira Integration Card */}
               <div className="bg-gradient-to-br from-purple-900/40 to-purple-800/20 rounded-2xl shadow-md border-2 border-purple-500/40 p-5 flex-shrink-0 min-h-0">
                 <div className="flex items-start gap-3 mb-4">
