@@ -100,14 +100,6 @@ router.post('/generate-test', async (req: Request, res: Response) => {
 });
 
 /**
- * GET /health
- * Health check endpoint
- */
-router.get('/health', (req: Request, res: Response) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
-});
-
-/**
  * GET /tests
  * List all generated tests
  */

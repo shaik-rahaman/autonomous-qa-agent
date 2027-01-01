@@ -18,17 +18,22 @@ const ACTION: Record<ReviewEvent['action'], string> = {
   superseded: 'Replaced by a newer run',
 };
 
+/** Records from before accounts existed, or changed outside the app. They do not count as evidence. */
+export const UNVERIFIED = ' · Unverified record';
+
+// "local" is in records from before accounts existed
 export const ACTOR: Record<string, string> = { local: 'Local user', system: 'System' };
 
 interface ReviewViewProps {
   review: ReviewDetails;
+  canDecide: boolean;
   isDeciding: boolean;
   error: string | null;
   onDecide: (decision: 'approve' | 'reject', comment: string) => void;
   onClose: () => void;
 }
 
-export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: ReviewViewProps) => {
+export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onClose }: ReviewViewProps) => {
   const [comment, setComment] = useState('');
   const isPending = review.status === 'pending';
   const reports = [
@@ -66,7 +71,8 @@ export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: Rev
 
       {error && <p role="alert" className="rounded-xl border border-red-700 bg-red-900/30 p-3 text-red-300 break-words">{error}</p>}
 
-      {isPending && (
+      {isPending && !canDecide && <p className="text-gray-400">A reviewer or an administrator decides on this healing.</p>}
+      {isPending && canDecide && (
         <section className="flex flex-col gap-3">
           <p className="text-gray-300">
             Check in the healed run’s report that <code>{review.newSelector}</code> is the element this step means. Approving replaces the

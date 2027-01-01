@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import { useEnvironments } from '@/hooks/useEnvironments';
+import { Permission, useCan, useSession } from '@/hooks/useSession';
 import { useReviews } from '@/hooks/useReviews';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { apiService } from '@/utils/api-client';
@@ -16,12 +17,23 @@ import { TestStatusSummary } from '@/components/TestStatusSummary';
 import { TestReportHeader } from '@/components/TestReportHeader';
 import { ExecuteScriptPanel } from '@/components/ExecuteScriptPanel';
 import { SelfHealingLab } from '@/components/SelfHealingLab';
+import { AccountMenu } from '@/components/account/AccountMenu';
+import { AdministrationPanel } from '@/components/account/AdministrationPanel';
 import { TestCaseSelector } from '@/components/workspace/TestCaseSelector';
 
 type TabType = 'logs' | 'report';
-type FeatureType = 'jira' | 'execute-script' | 'healing-lab';
+type FeatureType = 'jira' | 'execute-script' | 'healing-lab' | 'administration';
+
+const FEATURES: { feature: FeatureType; label: string; permission: Permission }[] = [
+  { feature: 'jira', label: '🔗 Jira Integration', permission: 'view' },
+  { feature: 'execute-script', label: '▶️ Execute Script', permission: 'run-pasted-scripts' },
+  { feature: 'healing-lab', label: '🧪 Healing Lab', permission: 'run-pasted-scripts' },
+  { feature: 'administration', label: 'Administration', permission: 'administer' },
+];
 
 export default function App() {
+  const permissions = useSession((state) => state.user?.permissions) || [];
+  const canRun = useCan('run-tests');
   const [activeTab, setActiveTab] = useState<TabType>('logs');
   const [activeFeature, setActiveFeature] = useState<FeatureType>('jira');
   const [pollInterval, setPollInterval] = useState<ReturnType<typeof setInterval> | null>(null);
@@ -283,7 +295,7 @@ export default function App() {
       <Toaster position="top-right" />
 
       {/* Enhanced Top Header */}
-      <header className="bg-gray-800 border-b border-gray-700 px-7 py-5 flex items-center justify-between flex-shrink-0 shadow-lg">
+      <header className="bg-gray-800 border-b border-gray-700 px-7 py-5 flex items-center justify-between gap-4 flex-shrink-0 shadow-lg">
         <div className="flex items-center gap-4">
           {/* Logo and Title */}
           <div className="flex items-center gap-4">
@@ -299,7 +311,7 @@ export default function App() {
 
         {/* Feature Selector Menu */}
         <div className="flex items-center gap-3">
-          {(['jira', 'execute-script', 'healing-lab'] as const).map((feature) => (
+          {FEATURES.filter(({ permission }) => permissions.includes(permission)).map(({ feature, label }) => (
             <button
               key={feature}
               onClick={() => {
@@ -311,11 +323,8 @@ export default function App() {
                   ? 'bg-blue-600 text-white shadow-lg'
                   : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
               }`}
-              title={`Switch to ${feature === 'jira' ? 'Jira Integration' : feature === 'execute-script' ? 'Execute Existing Script' : 'Self-Healing Lab'}`}
             >
-              {feature === 'jira' && '🔗 Jira Integration'}
-              {feature === 'execute-script' && '▶️ Execute Script'}
-              {feature === 'healing-lab' && '🧪 Healing Lab'}
+              {label}
             </button>
           ))}
         </div>
@@ -324,13 +333,14 @@ export default function App() {
         <div className="flex items-center gap-3">
           <JiraConnectionStatus />
           <MCPStatusIndicator />
+          <AccountMenu />
         </div>
       </header>
 
       {/* Main Content Area - 3-Column Layout */}
       <div className="flex-1 flex overflow-hidden gap-4 p-6" style={{ backgroundColor: '#111827' }}>
         {/* LEFT COLUMN: Feature-Specific Controls */}
-        <div className={`w-96 flex flex-col gap-5 overflow-y-auto pr-3 scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent ${activeTab === 'report' ? 'hidden' : ''}`}>
+        <div className={`w-96 flex flex-col gap-5 overflow-y-auto pr-3 scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent ${activeTab === 'report' || activeFeature === 'administration' ? 'hidden' : ''}`}>
           {/* Show Jira Integration controls only for Jira feature */}
           {activeFeature === 'jira' && (
             <>
@@ -341,6 +351,7 @@ export default function App() {
                 <TestCaseSelector />
               </div>
 
+              {canRun && <>
               {/* Jira Integration Card */}
               <div className="bg-gradient-to-br from-purple-900/40 to-purple-800/20 rounded-2xl shadow-md border-2 border-purple-500/40 p-5 flex-shrink-0 min-h-0">
                 <div className="flex items-start gap-3 mb-4">
@@ -384,6 +395,7 @@ export default function App() {
                   />
                 </div>
               </div>
+              </>}
             </>
           )}
 
@@ -434,6 +446,8 @@ export default function App() {
               <ExecuteScriptPanel />
             </div>
           )}
+
+          {activeFeature === 'administration' && <AdministrationPanel />}
 
           {/* Healing Lab Feature: Show Healing Lab Panel */}
           {activeFeature === 'healing-lab' && (

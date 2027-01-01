@@ -58,12 +58,26 @@ You need Node.js 22, a Groq API key and a Jira Cloud account.
 (cd frontend && npm install)
 ```
 
-Fill in `backend/.env`, then start both parts in separate terminals:
+Fill in `backend/.env` and create the first administrator. The command asks for a username and a password:
+
+```bash
+(cd backend && npm run create-admin)
+```
+
+Then start both parts in separate terminals, and sign in at http://localhost:5173:
 
 ```bash
 cd backend && npm run dev
 cd frontend && npm run dev
 ```
+
+The administrator creates the other accounts in the app under "Administration":
+
+| Role | May |
+|---|---|
+| Administrator | Everything, including accounts and pasted scripts |
+| QA engineer | Generate and run tests |
+| Reviewer | Approve healed scripts and create pull requests |
 
 To run tests and create pull requests, `backend/.env` also needs:
 

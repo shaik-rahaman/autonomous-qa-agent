@@ -1,6 +1,7 @@
 import { toast } from 'react-hot-toast';
 import { moveUrl, useEnvironments } from '@/hooks/useEnvironments';
 import { GenerationItem, isActive, useGeneration } from '@/hooks/useGeneration';
+import { useCan } from '@/hooks/useSession';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { apiService } from '@/utils/api-client';
@@ -21,6 +22,7 @@ export const GenerationPanel = () => {
 
   const { environments, selected: environment, select } = useEnvironments();
 
+  const canRun = useCan('run-tests');
   const active = isActive(job);
   const items = job?.items || [];
   const count = (...statuses: GenerationItem['status'][]) => items.filter((item) => statuses.includes(item.status)).length;
@@ -43,10 +45,11 @@ export const GenerationPanel = () => {
     select(name);
   };
 
-  if (selected.length === 0 && !job) return null;
+  if ((selected.length === 0 || !canRun) && !job) return null;
 
   return (
     <div className="flex flex-col gap-3 border-t border-gray-700 pt-4">
+      {canRun && <>
       <EnvironmentSelect onChange={changeEnvironment} />
       <label className="flex flex-col gap-1.5 text-sm font-bold text-white">
         Start page URL
@@ -66,6 +69,7 @@ export const GenerationPanel = () => {
       >
         {active || isStarting ? 'Generating…' : `Generate ${selected.length} ${selected.length === 1 ? 'script' : 'scripts'}`}
       </button>
+      </>}
 
       {error && (
         <div role="alert" className="p-3 bg-red-900/30 border border-red-700 rounded-xl text-sm text-red-300">
@@ -84,12 +88,12 @@ export const GenerationPanel = () => {
             <p role="status">
               {count('generated')} of {items.length} generated{count('failed') > 0 && `, ${count('failed')} failed`}
             </p>
-            {job.status === 'running' && (
+            {canRun && job.status === 'running' && (
               <button onClick={cancel} className="ml-auto font-bold text-gray-300 underline">
                 Cancel
               </button>
             )}
-            {!active && unfinished > 0 && (
+            {canRun && !active && unfinished > 0 && (
               <button onClick={retryFailed} disabled={isStarting} className="ml-auto font-bold text-blue-400 underline">
                 Retry {unfinished}
               </button>

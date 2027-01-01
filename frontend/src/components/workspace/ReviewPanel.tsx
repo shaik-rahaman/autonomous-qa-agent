@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
 import { useExecution } from '@/hooks/useExecution';
+import { useCan } from '@/hooks/useSession';
 import { ReviewSummary, useReviews } from '@/hooks/useReviews';
-import { REVIEW_STATUS, ReviewView } from './ReviewView';
+import { REVIEW_STATUS, ReviewView, UNVERIFIED } from './ReviewView';
 
 const ReviewList = ({ reviews, onOpen }: { reviews: ReviewSummary[]; onOpen: (id: string) => void }) => (
   <ul className="max-h-64 overflow-y-auto divide-y divide-gray-700">
@@ -14,6 +15,7 @@ const ReviewList = ({ reviews, onOpen }: { reviews: ReviewSummary[]; onOpen: (id
             <span className={REVIEW_STATUS[review.status].color}>{REVIEW_STATUS[review.status].label}</span>
             {' · '}
             {[review.environment, new Date(review.createdAt).toLocaleString()].filter(Boolean).join(' · ')}
+            {review.unverified && UNVERIFIED}
           </span>
         </button>
       </li>
@@ -25,6 +27,7 @@ const ReviewList = ({ reviews, onOpen }: { reviews: ReviewSummary[]; onOpen: (id
 export const ReviewPanel = () => {
   const { pending, decided, current, isDeciding, error, load, open, close, decide } = useReviews();
   const { job, refresh } = useExecution();
+  const canDecide = useCan('review');
   const dialog = useRef<HTMLDialogElement>(null);
 
   // A finished run may have added reviews
@@ -68,7 +71,7 @@ export const ReviewPanel = () => {
         aria-labelledby="review-title"
         className="w-full max-w-4xl rounded-2xl border border-gray-700 bg-gray-800 p-0 backdrop:bg-black/60"
       >
-        {current && <ReviewView key={current.id} review={current} isDeciding={isDeciding} error={error} onDecide={handleDecision} onClose={close} />}
+        {current && <ReviewView key={current.id} review={current} canDecide={canDecide} isDeciding={isDeciding} error={error} onDecide={handleDecision} onClose={close} />}
       </dialog>
     </>
   );

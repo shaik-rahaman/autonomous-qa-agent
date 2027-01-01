@@ -47,9 +47,17 @@ function backUpIfEdited(filePath: string): string[] {
 }
 
 function backUp(filePath: string): string {
-  const backup = `${filePath}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`;
-  fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL);
-  return path.basename(backup);
+  const name = `${filePath}.${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  // Two backups can fall into the same millisecond, and neither may replace the other
+  for (let attempt = 1; ; attempt++) {
+    const backup = `${name}${attempt > 1 ? `-${attempt}` : ''}.bak`;
+    try {
+      fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL);
+      return path.basename(backup);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
 }
 
 export class FileManager {

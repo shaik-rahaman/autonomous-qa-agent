@@ -14,6 +14,7 @@ import validatePlaywrightEnvironment, { PLAYWRIGHT_ENVIRONMENT_ERROR, PLAYWRIGHT
 import { chromium, Browser, Page } from 'playwright';
 import { scriptExecutor } from '../services/script-executor';
 import { createRunArtifacts, getRunArtifacts } from './run-artifacts';
+import { getRunVariables } from '../config/environments';
 
 const execAsync = promisify(exec);
 
@@ -499,7 +500,8 @@ export class ExecutorService {
         const requestedHeadless = (process.env.HEADLESS || 'true').toString();
         let childEnv = { 
           ...process.env,
-          ...options?.variables,
+          // Without this, a script could read the keys of the backend
+          ...(options?.variables ?? getRunVariables()),
           PWDEBUG: '0',        // Disable Playwright debug mode (cleaner output)
           HEADLESS: requestedHeadless,   // Honor caller preference; default 'true' (headless)
           DEBUG: '',           // Clear any debug flags that might hide browser

@@ -17,3 +17,7 @@ temp-healed-*
 *.bak
 # Records of created pull requests
 backend/data/publications/
+# Accounts, signing key and activity log
+backend/data/users/
+backend/data/keys/
+backend/data/audit/

@@ -64,14 +64,20 @@ export function buildSpec(input: SpecInput): SpecResult {
     if (number < 1 || number > steps.length) problems.push(`Step ${number} does not exist in Jira`);
   }
 
-  const title = (step: TestStep, index: number) =>
-    JSON.stringify(`${index + 1}. ${step.kind === 'expected' ? 'Expected result: ' : ''}${step.text}`);
-  const body = steps.map((step, index) => {
+  const title = (step: TestStep, index: number) => `${index + 1}. ${step.kind === 'expected' ? 'Expected result: ' : ''}${step.text}`;
+  const parts: { titles: string[]; code: string; isCheck: boolean }[] = [];
+  steps.forEach((step, index) => {
     const block = (blocks.get(index + 1) || '').trim();
     // The same script then runs in every environment
-    const lines = (baseUrl ? mapUrls(block, (address) => toRelativeUrl(address, baseUrl)) : block).split('\n');
-    return [`  await test.step(${title(step, index)}, async () => {`, ...lines.map((line) => (line.trim() ? `    ${line}` : '')), '  });'].join('\n');
+    const code = baseUrl ? mapUrls(block, (address) => toRelativeUrl(address, baseUrl)) : block;
+    const previous = parts[parts.length - 1];
+    // Jira often states one result twice. It is checked once, under both texts
+    if (previous?.isCheck && isCheck(step) && previous.code === code) previous.titles.push(title(step, index));
+    else parts.push({ titles: [title(step, index)], code, isCheck: isCheck(step) });
   });
+  const body = parts.map(({ titles, code }) =>
+    [`  await test.step(${JSON.stringify(titles.join(' / '))}, async () => {`, ...code.split('\n').map((line) => (line.trim() ? `    ${line}` : '')), '  });'].join('\n')
+  );
   const code = [
     'import { test, expect } from "@playwright/test";',
     ...(testData.size ? ['import { testData } from "@helpers/test-data";'] : []),

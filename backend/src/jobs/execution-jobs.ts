@@ -7,7 +7,7 @@ import { inspectSpec } from '../execution/spec-inspector';
 import { LangChainOrchestrationResult, runWithLangChain } from '../orchestrator/langchain.orchestrator';
 import { ReviewService } from '../review/review.service';
 import { scriptExecutor } from '../services/script-executor';
-import { JobStore, LOCAL_ACTOR, StoredJob } from '../store/job-store';
+import { JobStore, StoredJob } from '../store/job-store';
 import { FileManager } from '../utils/file-manager';
 import { logger } from '../utils/logger';
 
@@ -57,12 +57,12 @@ export class ExecutionJobs {
     private reviews = new ReviewService()
   ) {}
 
-  start(keys: string[], environment: Environment): ExecutionJob {
+  start(actor: string, keys: string[], environment: Environment): ExecutionJob {
     if (!environment.baseUrl) throw new Error(environment.problem);
     const job: ExecutionJob = {
       id: randomUUID(),
       type: 'execute',
-      actor: LOCAL_ACTOR,
+      actor,
       environment: environment.name,
       baseUrl: environment.baseUrl,
       createdAt: now(),

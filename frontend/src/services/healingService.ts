@@ -8,24 +8,10 @@
  * - Response validation
  */
 
-import axios, { AxiosError } from 'axios';
+import { apiClient } from '@/utils/api-client';
 
 // Extended timeout for long-running healing operations (5 minutes)
 const HEALING_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-
-// Get API base URL (same as api-client.ts)
-const API_BASE_URL = import.meta.env.DEV
-  ? '/api'
-  : import.meta.env.VITE_API_BASE_URL || '/api';
-
-// Create a dedicated axios instance for healing operations
-const healingClient = axios.create({
-  baseURL: API_BASE_URL,
-  timeout: HEALING_TIMEOUT_MS,
-  headers: {
-    'Content-Type': 'application/json',
-  },
-});
 
 export interface HealingLabRequest {
   script: string;
@@ -102,11 +88,12 @@ export async function runHealingLab(
 
     try {
       // Make request with extended timeout and abort controller
-      const response = await healingClient.post<HealingLabResponse>(
+      const response = await apiClient.post<HealingLabResponse>(
         '/healing-lab/run',
         request,
         {
           signal: controller.signal,
+          timeout: HEALING_TIMEOUT_MS,
         }
       );
 

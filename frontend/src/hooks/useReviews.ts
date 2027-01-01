@@ -23,6 +23,7 @@ export interface ReviewSummary {
   failure: string;
   originalSelector: string;
   newSelector: string;
+  unverified?: boolean;
   history: ReviewEvent[];
 }
 

@@ -6,11 +6,12 @@ import fs from 'fs';
 import path from 'path';
 import { writeFileAtomically } from '../utils/atomic-write';
 import { logger } from '../utils/logger';
+import { fromFile, Sealer, toFile, Verifiable } from './seal';
 
-export interface StoredJob {
+export interface StoredJob extends Verifiable {
   id: string;
   type: 'generate' | 'execute';
-  /** Who started it. A fixed local user until there are accounts */
+  /** Username of who started it. "local" in jobs from before there were accounts */
   actor: string;
   createdAt: string;
   finishedAt?: string;
@@ -20,7 +21,6 @@ export interface StoredJob {
   items: { key: string; status: string; error?: string; finishedAt?: string }[];
 }
 
-export const LOCAL_ACTOR = 'local';
 const MAX_JOBS = 200;
 const JOB_FILE = /^[0-9a-f-]{36}\.json$/;
 
@@ -28,14 +28,17 @@ export class JobStore {
   private jobs?: Map<string, StoredJob>;
 
   /** Without a folder, jobs are kept in memory only. */
-  constructor(private folder?: string) {}
+  constructor(
+    private folder?: string,
+    private sealer?: Sealer
+  ) {}
 
   save(job: StoredJob): void {
     const jobs = this.load();
     jobs.set(job.id, job);
     if (this.folder) {
       try {
-        writeFileAtomically(this.fileOf(job.id), JSON.stringify(job, withoutScripts, 1), 0o600);
+        writeFileAtomically(this.fileOf(job.id), toFile(job, this.sealer, withoutScripts), 0o600);
       } catch (error) {
         logger.error(`Job ${job.id} could not be saved to the history`, error instanceof Error ? error.message : error);
       }
@@ -64,7 +67,7 @@ export class JobStore {
       fs.mkdirSync(this.folder, { recursive: true });
       for (const name of fs.readdirSync(this.folder).filter((file) => JOB_FILE.test(file))) {
         try {
-          const job = JSON.parse(fs.readFileSync(path.join(this.folder, name), 'utf-8')) as StoredJob;
+          const job = fromFile<StoredJob>(fs.readFileSync(path.join(this.folder, name), 'utf-8'), this.sealer);
           if (!Array.isArray(job.items) || `${job.id}.json` !== name) throw new Error('unexpected content');
           found.push(job);
         } catch (error) {

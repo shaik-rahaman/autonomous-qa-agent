@@ -60,8 +60,8 @@ export function getTestData(name?: EnvironmentName): Record<string, string> {
   return data;
 }
 
-/** Changes to the environment variables of a test run. Undefined removes a variable. */
-export function getRunVariables({ name, baseUrl }: Environment): Record<string, string | undefined> {
+/** Changes to the environment variables of a test run. Undefined removes a variable. Without an environment, only shared test data is passed on. */
+export function getRunVariables({ name, baseUrl }: Partial<Environment> = {}): Record<string, string | undefined> {
   const variables: Record<string, string | undefined> = {};
   for (const key of Object.keys(process.env)) {
     // A test needs neither the backend's own secrets nor the data of other environments
@@ -69,7 +69,7 @@ export function getRunVariables({ name, baseUrl }: Environment): Record<string, 
     if (isSecret || ENVIRONMENT_NAMES.some((other) => key.startsWith(`${other}_`))) variables[key] = undefined;
   }
   for (const [key, value] of Object.entries(getTestData(name))) variables[`TEST_DATA_${key}`] = value;
-  return { ...variables, BASE_URL: baseUrl };
+  return baseUrl ? { ...variables, BASE_URL: baseUrl } : variables;
 }
 
 const MIN_REDACTED_LENGTH = 3;

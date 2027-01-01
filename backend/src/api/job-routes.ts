@@ -3,6 +3,7 @@
  */
 import { Request, Response, Router } from 'express';
 import path from 'path';
+import { getActor } from '../auth/guard';
 import { Environment, getEnvironment, isEnvironmentName, listEnvironments, toRelativeUrl } from '../config/environments';
 import { hasReport } from '../execution/run-artifacts';
 import { ExecutionItem, ExecutionJob, ExecutionJobs, RunRecord } from '../jobs/execution-jobs';
@@ -20,10 +21,7 @@ const LISTED_JOBS = 50;
 
 type Job = GenerationJob | ExecutionJob;
 
-const dataFolder = (name: string) => path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', name);
-export const historyFolder = () => dataFolder('jobs');
-export const reviewFolder = () => dataFolder('reviews');
-export const publicationFolder = () => dataFolder('publications');
+export const dataFolder = (name: string) => path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', name);
 
 /** Progress only. Scripts are fetched one at a time. */
 function toGenerationItem({ result, ...item }: GenerationItem) {
@@ -56,7 +54,7 @@ function toProgress(job: Job, reviews: ReviewService) {
   return { ...job, items: items.map((item) => ({ ...item, jiraUrl: jira && `${jira}/browse/${item.key}` })) };
 }
 
-function toSummary({ id, type, createdAt, finishedAt, status, environment, items }: StoredJob, reviews: ReviewService) {
+function toSummary({ id, type, actor, unverified, createdAt, finishedAt, status, environment, items }: StoredJob, reviews: ReviewService) {
   const counts: Record<string, number> = {};
   const outcomes: Record<string, number> = {};
   for (const item of items) {
@@ -65,7 +63,7 @@ function toSummary({ id, type, createdAt, finishedAt, status, environment, items
     outcomes[outcome] = (outcomes[outcome] || 0) + 1;
   }
   const healed = items.filter((item) => (item as ExecutionItem).healed?.status === 'passed').length;
-  return { id, type, createdAt, finishedAt, status, environment, total: items.length, counts, outcomes, healed, keys: items.map((item) => item.key) };
+  return { id, type, actor, unverified, createdAt, finishedAt, status, environment, total: items.length, counts, outcomes, healed, keys: items.map((item) => item.key) };
 }
 
 function isWebUrl(value: unknown): value is string {
@@ -106,13 +104,13 @@ export function createJobRouter(store = new JobStore(), reviews = new ReviewServ
     if (problem) return res.status(400).json({ error: problem });
     if (!isWebUrl(url)) return res.status(400).json({ error: 'url must be a full http or https address' });
 
-    if (!name) return res.status(202).json(toProgress(generation.start(issueKeys, url), reviews));
+    if (!name) return res.status(202).json(toProgress(generation.start(getActor(res), issueKeys, url), reviews));
     const environment = readEnvironment(name);
     if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
     if (toRelativeUrl(url, environment.baseUrl) === undefined) {
       return res.status(400).json({ error: `The start page is not in ${name}. It must begin with ${environment.baseUrl}` });
     }
-    res.status(202).json(toProgress(generation.start(issueKeys, url, environment as Environment), reviews));
+    res.status(202).json(toProgress(generation.start(getActor(res), issueKeys, url, environment as Environment), reviews));
   });
 
   /** POST /jobs/execute { issueKeys, environment } */
@@ -122,7 +120,7 @@ export function createJobRouter(store = new JobStore(), reviews = new ReviewServ
     if (problem) return res.status(400).json({ error: problem });
     const environment = readEnvironment(name);
     if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
-    res.status(202).json(toProgress(execution.start(issueKeys, environment as Environment), reviews));
+    res.status(202).json(toProgress(execution.start(getActor(res), issueKeys, environment as Environment), reviews));
   });
 
   /** GET /jobs?issueKey=GEN-1 - newest first */

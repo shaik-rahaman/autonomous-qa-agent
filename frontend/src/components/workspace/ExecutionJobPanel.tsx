@@ -1,6 +1,7 @@
 import { useEnvironments } from '@/hooks/useEnvironments';
 import { ExecutionItem, isExecuting, RunRecord, summarize, useExecution } from '@/hooks/useExecution';
 import { useReviews } from '@/hooks/useReviews';
+import { useCan } from '@/hooks/useSession';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { describeCounts, OUTCOME } from '@/utils/outcome';
 
@@ -43,14 +44,15 @@ export const ExecutionJobPanel = () => {
   const { job, isStarting, error, start, retryUnfinished, cancel, refresh } = useExecution();
 
   const openReview = useReviews((state) => state.open);
+  const canRun = useCan('run-tests');
   const active = isExecuting(job);
   const { outcomes, unfinished, raw } = summarize(job?.items || []);
 
-  if (selected.length === 0 && !job) return null;
+  if ((selected.length === 0 || !canRun) && !job) return null;
 
   return (
     <div className="flex flex-col gap-3 border-t border-gray-700 pt-4">
-      <button
+      {canRun && <button
         onClick={() => start(selected, environment)}
         disabled={selected.length === 0 || !environment || active || isStarting}
         className="px-4 py-2.5 bg-green-700 hover:bg-green-800 disabled:bg-gray-700 disabled:text-gray-400 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl"
@@ -58,8 +60,8 @@ export const ExecutionJobPanel = () => {
         {active || isStarting
           ? 'Running…'
           : `Run ${selected.length} ${selected.length === 1 ? 'test' : 'tests'}${environment ? ` in ${environment}` : ''}`}
-      </button>
-      {!environment && <p className="text-xs text-gray-400">Choose an environment to run tests.</p>}
+      </button>}
+      {canRun && !environment && <p className="text-xs text-gray-400">Choose an environment to run tests.</p>}
 
       {error && (
         <div role="alert" className="p-3 bg-red-900/30 border border-red-700 rounded-xl text-sm text-red-300">
@@ -85,10 +87,10 @@ export const ExecutionJobPanel = () => {
                 </p>
               )}
             </div>
-            {job.status === 'running' && (
+            {canRun && job.status === 'running' && (
               <button onClick={cancel} className="ml-auto font-bold text-gray-300 underline">Cancel</button>
             )}
-            {!active && unfinished > 0 && (
+            {canRun && !active && unfinished > 0 && (
               <button onClick={retryUnfinished} disabled={isStarting} className="ml-auto font-bold text-blue-400 underline whitespace-nowrap">
                 Run {unfinished} again
               </button>

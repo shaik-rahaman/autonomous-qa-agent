@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
 import { Publication, useGitHub } from '@/hooks/useGitHub';
+import { useCan } from '@/hooks/useSession';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { Outcome, OUTCOME } from '@/utils/outcome';
 import { PullRequestView } from './PullRequestView';
@@ -74,6 +75,7 @@ export const AccessCheck = ({ repository, access, isChecking, onCheck }: { repos
 export const PullRequestPanel = () => {
   const selected = useWorkspace((state) => state.selected);
   const { status, publications, preview, excluded, isLoading, isPublishing, error, access, isCheckingAccess, load, checkAccess, open, toggle, publish, close } = useGitHub();
+  const canPublish = useCan('publish');
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => void load(), [load]);
@@ -87,12 +89,12 @@ export const PullRequestPanel = () => {
     if (created?.pullRequest) toast.success(`Pull request #${created.pullRequest.number} was created`);
   };
 
-  if (selected.length === 0 && publications.length === 0) return null;
+  if ((selected.length === 0 || !canPublish) && publications.length === 0) return null;
 
   return (
     <>
       <div className="flex flex-col gap-2 border-t border-gray-700 pt-4 text-sm text-gray-300">
-        {selected.length > 0 && (
+        {canPublish && selected.length > 0 && (
           <button
             onClick={() => open(selected)}
             disabled={!status?.isReady || isLoading || isPublishing}
@@ -101,8 +103,8 @@ export const PullRequestPanel = () => {
             {isLoading && !preview ? 'Checking…' : `Preview pull request with ${selected.length} ${selected.length === 1 ? 'test' : 'tests'}`}
           </button>
         )}
-        {status?.problem && <p className="break-words text-xs text-yellow-400">{status.problem}</p>}
-        {status?.isReady && <AccessCheck repository={status.repository} access={access} isChecking={isCheckingAccess} onCheck={checkAccess} />}
+        {canPublish && status?.problem && <p className="break-words text-xs text-yellow-400">{status.problem}</p>}
+        {canPublish && status?.isReady && <AccessCheck repository={status.repository} access={access} isChecking={isCheckingAccess} onCheck={checkAccess} />}
         {error && !preview && <p role="alert" className="break-words text-red-300">{error}</p>}
         {publications.length > 0 && (
           <details>

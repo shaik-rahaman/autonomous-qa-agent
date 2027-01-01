@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'react-hot-toast';
+import { useCan } from '@/hooks/useSession';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { apiService } from '@/utils/api-client';
@@ -41,6 +42,7 @@ export const TestCaseSelector = () => {
   const workspace = useWorkspace();
   const { projects, projectKey, applications, modules, testCases, truncated, selected, isLoading, error, loadProjects } = workspace;
   const setTestSteps = useTestAgent((state) => state.setTestSteps);
+  const canRun = useCan('run-tests');
   const [isFetchingSteps, setIsFetchingSteps] = useState(false);
 
   useEffect(() => {
@@ -157,13 +159,13 @@ export const TestCaseSelector = () => {
             </p>
           )}
 
-          <button
+          {canRun && <button
             onClick={applySteps}
             disabled={selected.length !== 1 || isFetchingSteps}
             className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-400 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl"
           >
             {isFetchingSteps ? 'Reading steps…' : 'Use steps in Test Input'}
-          </button>
+          </button>}
         </>
       )}
 

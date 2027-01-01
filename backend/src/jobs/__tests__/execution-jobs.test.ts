@@ -38,9 +38,9 @@ afterEach(() => {
 it('runs each selected script once, in order, in the chosen environment', async () => {
   process.env.STAGE_TEST_DATA_USER = 'bob';
   ['ZZRUN-1', 'ZZRUN-2'].forEach((key) => write(key));
-  const job = new ExecutionJobs().start(['ZZRUN-1', 'ZZRUN-2', 'ZZRUN-1'], STAGE);
+  const job = new ExecutionJobs().start('tester', ['ZZRUN-1', 'ZZRUN-2', 'ZZRUN-1'], STAGE);
   expect(await finish(job)).toEqual(['passed', 'passed']);
-  expect(job).toMatchObject({ status: 'completed', environment: 'STAGE', actor: 'local' });
+  expect(job).toMatchObject({ status: 'completed', environment: 'STAGE', actor: 'tester' });
   expect(job.items[0]).toMatchObject({ summary: 'Log in', original: { runId: 'run-ZZRUN-1.spec.ts', status: 'passed' } });
   expect(run.mock.calls.map(([input]) => input.testFile)).toEqual(['ZZRUN-1.spec.ts', 'ZZRUN-2.spec.ts']);
   expect(run.mock.calls[0][0]).toMatchObject({ targetUrl: 'https://stage.test/login', variables: { BASE_URL: STAGE.baseUrl, TEST_DATA_USER: 'bob' } });
@@ -52,7 +52,7 @@ it('refuses wrong scripts without running anything, and carries on', async () =>
   write('ZZRUN-4', 'await page.goto(address);');
   write('ZZRUN-5', 'await page.goto("./"); await page.locator("#u").fill(testData("NOT_SET"));');
   write('ZZRUN-6');
-  const job = new ExecutionJobs().start(['ZZRUN-1', 'ZZRUN-2', 'ZZRUN-3', 'ZZRUN-4', 'ZZRUN-5', 'ZZRUN-6'], STAGE);
+  const job = new ExecutionJobs().start('tester', ['ZZRUN-1', 'ZZRUN-2', 'ZZRUN-3', 'ZZRUN-4', 'ZZRUN-5', 'ZZRUN-6'], STAGE);
   expect(await finish(job)).toEqual(['failed', 'failed', 'failed', 'failed', 'failed', 'passed']);
   const errors = job.items.map((item) => item.error);
   expect(errors[0]).toMatch(/No script has been generated/);
@@ -66,7 +66,7 @@ it('refuses wrong scripts without running anything, and carries on', async () =>
 it('does not accept a pass when the report shows another test', async () => {
   write('ZZRUN-1');
   report.mockReturnValue({ errors: [], specs: [{ title: 'ZZRUN-10: Other', file: 'f', errors: [] }] });
-  const job = new ExecutionJobs().start(['ZZRUN-1'], STAGE);
+  const job = new ExecutionJobs().start('tester', ['ZZRUN-1'], STAGE);
   expect(await finish(job)).toEqual(['failed']);
   expect(job.items[0].error).toMatch(/does not show that ZZRUN-1 was run/);
 });
@@ -78,7 +78,7 @@ it('records the original and the healed run, and never stores test data', async 
   run.mockResolvedValue({ id: 'run-ZZRUN-1.spec.ts', status: 'passed', errors: [], original: { id: 'first', failure, originalSelector: '#a', newSelector: '#b', strategy: 's', copy: { originalCode: 'old', healedCode: 'new' } } });
   const store = new JobStore();
   const reviews = new ReviewService();
-  const job = new ExecutionJobs(store, reviews).start(['ZZRUN-1'], STAGE);
+  const job = new ExecutionJobs(store, reviews).start('tester', ['ZZRUN-1'], STAGE);
   await finish(job);
   expect(job.items[0]).toMatchObject({
     status: 'passed',
@@ -96,7 +96,7 @@ it('stops the test in progress and skips the rest when cancelled', async () => {
   ['ZZRUN-1', 'ZZRUN-2'].forEach((key) => write(key));
   run.mockImplementation(({ signal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({ id: 'x', status: 'error', errors: [] }))));
   const jobs = new ExecutionJobs();
-  const job = jobs.start(['ZZRUN-1', 'ZZRUN-2'], STAGE);
+  const job = jobs.start('tester', ['ZZRUN-1', 'ZZRUN-2'], STAGE);
   while (!run.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 5));
   jobs.cancel(job);
   expect(await finish(job)).toEqual(['cancelled', 'cancelled']);
@@ -114,12 +114,12 @@ it('asks for no review when the healed copy failed, and says so when a review ca
   });
   run.mockResolvedValueOnce({ id: 'run-ZZRUN-1.spec.ts', status: 'failed', errors: [], failure, original });
   const jobs = new ExecutionJobs(new JobStore(), reviews);
-  const failed = jobs.start(['ZZRUN-1'], STAGE);
+  const failed = jobs.start('tester', ['ZZRUN-1'], STAGE);
   expect(await finish(failed)).toEqual(['failed']);
   expect(create).not.toHaveBeenCalled();
 
   run.mockResolvedValueOnce({ id: 'run-ZZRUN-1.spec.ts', status: 'passed', errors: [], original });
-  const unsaved = jobs.start(['ZZRUN-1'], STAGE);
+  const unsaved = jobs.start('tester', ['ZZRUN-1'], STAGE);
   await finish(unsaved);
   expect(unsaved.items[0]).toMatchObject({ status: 'passed', error: expect.stringContaining('disk full') });
   expect(unsaved.items[0].reviewId).toBeUndefined();
@@ -133,7 +133,7 @@ it('records which version was run, unless it changed during the run', async () =
     if (testFile === 'ZZRUN-2.spec.ts') fs.appendFileSync(path.join(scripts, testFile), '// edited\n');
     return { id: `run-${testFile}`, status: 'passed', errors: [] };
   });
-  const job = new ExecutionJobs().start(['ZZRUN-1', 'ZZRUN-2'], STAGE);
+  const job = new ExecutionJobs().start('tester', ['ZZRUN-1', 'ZZRUN-2'], STAGE);
   expect(await finish(job)).toEqual(['passed', 'passed']);
   expect(job.items.map((item) => item.scriptHash)).toEqual([version, undefined]);
 });

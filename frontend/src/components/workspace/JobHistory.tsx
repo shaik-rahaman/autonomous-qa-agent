@@ -4,6 +4,7 @@ import { isActive, useGeneration } from '@/hooks/useGeneration';
 import { JobSummary, useJobHistory } from '@/hooks/useJobHistory';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { describeCounts } from '@/utils/outcome';
+import { ACTOR, UNVERIFIED } from './ReviewView';
 
 const describe = ({ type, total, environment, outcomes, status }: JobSummary) => {
   const title = `${type === 'generate' ? 'Generated' : 'Ran'} ${total} ${total === 1 ? 'test case' : 'test cases'}${environment ? ` · ${environment}` : ''}`;
@@ -51,7 +52,9 @@ export const JobHistory = () => {
               >
                 <span className="block font-bold text-blue-400">{title}</span>
                 <span className="block text-xs text-gray-400">
-                  {new Date(job.createdAt).toLocaleString()} · {results}
+                  {new Date(job.createdAt).toLocaleString()}
+                  {job.actor && ` · ${ACTOR[job.actor] || job.actor}`} · {results}
+                  {job.unverified && UNVERIFIED}
                 </span>
               </button>
             </li>

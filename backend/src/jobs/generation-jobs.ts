@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { MCPClient } from '../mcp/client';
 import { TestManagementProvider } from '../providers/test-management.provider';
 import { Environment } from '../config/environments';
-import { JobStore, LOCAL_ACTOR, StoredJob } from '../store/job-store';
+import { JobStore, StoredJob } from '../store/job-store';
 import { DOMResponse } from '../types';
 import { logger } from '../utils/logger';
 import { GeneratedTestCase, generateTestCase } from './test-case-generator';
@@ -33,11 +33,11 @@ export class GenerationJobs {
     private store = new JobStore()
   ) {}
 
-  start(keys: string[], url: string, environment?: Environment): GenerationJob {
+  start(actor: string, keys: string[], url: string, environment?: Environment): GenerationJob {
     const job: GenerationJob = {
       id: randomUUID(),
       type: 'generate',
-      actor: LOCAL_ACTOR,
+      actor,
       url,
       environment: environment?.name,
       createdAt: now(),

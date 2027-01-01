@@ -105,7 +105,7 @@ it('counts run statuses and reviews apart in the history', async () => {
 it('follows a decision at once, without changing the run status', async () => {
   const i = 2;
   const { reviewId } = (await http.get(`/api/execution/${runId(i)}`)).data;
-  reviews.reject(reviewId, 'wrong element');
+  reviews.reject(reviewId, 'rita', 'wrong element');
   expect((await http.get(`/api/execution/${runId(i)}`)).data).toMatchObject({ status: 'passed', review: 'rejected', outcome: 'passed-rejected' });
   expect((await http.get(`/api/jobs/${jobId}`)).data.items[i]).toMatchObject({ status: 'passed', review: 'rejected', outcome: 'passed-rejected' });
   const report = await http.get(`/report/${runId(i)}/`);
