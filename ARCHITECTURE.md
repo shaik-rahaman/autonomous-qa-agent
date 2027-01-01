@@ -35,6 +35,9 @@ flowchart TB
   JOBS -->|healed copy passed| REV["ReviewService<br/>a person approves or rejects"] --> RSTORE[("Reviews<br/>backend/data/reviews")]
   API --> REV
   REV -->|approved only| FILES
+  API --> PUB["PublicationService<br/>a person confirms a preview"] -->|branch, commit, pull request| GH[(GitHub)]
+  FILES --> PUB
+  PUB --> PSTORE[("Pull request records<br/>backend/data/publications")]
 ```
 
 ### Folders
@@ -47,8 +50,9 @@ flowchart TB
 | `backend/src/providers/` | `TestManagementProvider` interface and its Jira implementation |
 | `backend/src/agent/` | Generation from typed steps: Gherkin and Playwright code |
 | `backend/src/jobs/` | Background generation and execution for one or more Jira test cases, and the checks on each script |
-| `backend/src/store/` | Job history and reviews on disk |
+| `backend/src/store/` | Job history, reviews and pull request records on disk |
 | `backend/src/review/` | Review of healed scripts: differences, decisions and replacement of the saved script |
+| `backend/src/github/` | Pull requests: publishing rules, credential scan, GitHub client and pull request text |
 | `backend/src/config/` | Environment, Jira mapping, healing and LLM settings |
 | `backend/src/agents/self-healing/` | Error classification, selector suggestions and healing pipeline |
 | `backend/src/orchestrator/` | Run, heal and retry sequence |
@@ -64,6 +68,7 @@ flowchart TB
 3. **Generate:** `POST /api/jobs/generate` generates scripts for one or more Jira test cases, in the background. `POST /api/generate-test` still generates one script from typed steps: it creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
 4. **Execute:** `POST /api/jobs/execute` runs the scripts of one or more test cases in STAGE or UAT, in the background. `POST /api/execute` still runs one spec and responds when it has finished. Both use the same run, heal and retry sequence, described below.
 5. **Review:** a person compares the healed copy with the saved script, then approves or rejects it. See [Reviewing healed scripts](#reviewing-healed-scripts).
+6. **Publish:** a person previews tested scripts and confirms a pull request. See [Publishing to GitHub](#publishing-to-github).
 
 Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 50 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
 
@@ -140,7 +145,7 @@ Two locator failures are not healed, because healing would change a check:
 | `rejected` | A person refused the change and gave a reason. The saved script is unchanged |
 | `superseded` | A newer run of the same script was healed, so only the newer review can be decided |
 
-**Showing both statuses:** the run status and the review status are stored apart, and a review never changes the run status. Job, execution and history responses return `status`, `review` and an `outcome` that combines them. The UI, the history counts and the top of the run's report show the outcome:
+**Showing both statuses:** the run status and the review status are stored apart, and a review never changes the run status. Job, execution and history responses return `status`, `review` and an `outcome` that combines them. The UI, the history counts and the top of the run's report show the outcome. Where Playwright's own count is also shown for a healed test, it is labelled as the raw count, because it says nothing about approval:
 
 | Run status | Review | `outcome` | Shown as |
 |---|---|---|---|
@@ -165,6 +170,45 @@ An approved script counts as edited, so generating it again backs it up first.
 
 **Keeping healed copies and backups out of Git:** `.gitignore` excludes `temp-healed-*` and `*.bak`, and CI fails if such a file is committed. Backups stay on disk until someone deletes them.
 
+### Publishing to GitHub
+
+`PublicationService` publishes saved Jira test scripts, with their Gherkin files, as a pull request into `main`. Pasted scripts and scripts from typed steps cannot be published.
+
+**Setup:** create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) and add it to `backend/.env`, then restart the backend.
+
+| Setting | Value |
+|---|---|
+| `GITHUB_TOKEN` | The token. Under "Repository access", select only `autonomous-qa-agent`. Under "Permissions", give "Contents" and "Pull requests" read and write access |
+| `GITHUB_REPOSITORY` | Optional, `owner/name`. The default is `shaik-rahaman/autonomous-qa-agent` |
+
+The backend removes the token from its environment when it starts, so no test process inherits it. Responses, logs, records and error messages never contain it. Classic tokens are refused, because they cannot be limited to one repository.
+
+**What may be published:** every execution job records a fingerprint (SHA-256) of the script it ran. `assessScript` compares it with the script as it is now:
+
+| Current version of the script | Result |
+|---|---|
+| Its latest run passed without healing | Allowed, as Passed |
+| It is exactly the text of an approved healing, and no later run failed | Allowed, as Passed – Approved |
+| It equals a healed copy whose review is pending, rejected or superseded | Refused, even if it was copied in by hand and passed |
+| Only a healed copy of it passed | Refused |
+| Its latest run failed, it was not run, or it changed since | Refused until it is run again |
+| It contains a credential | Refused until the script is changed and run again |
+
+**Preview and confirmation:** the preview shows each changed line, the branch, the title and the text of the pull request, and sends nothing. Its ID stands for all of these. When the person confirms it, the backend works everything out again from the files and refuses if the ID differs. The text that was checked is the text that is sent.
+
+**Steps after confirmation:**
+
+1. The confirmation is written to `backend/data/publications/<id>.json`. If that fails, nothing is sent.
+2. One commit is created on top of the current `main`.
+3. A new branch `feature/qa-<issue key or count>-<version>` is created for it. The client has no call that moves, overwrites or merges a branch, and refuses any other branch name.
+4. The pull request is opened. Its text lists each test with its Jira key, outcome, environment, run and script version, and keeps review outcomes apart from Playwright's raw count.
+
+**Duplicates and conflicts:** publishing is refused if an open pull request created by the app already changes one of the files, or if the branch exists with other content. A branch left by an attempt that failed at the last step is used again. If GitHub's answer is lost, the service looks for the pull request before it reports a failure. Only one pull request is created at a time.
+
+**Credential scan:** `findSecrets` looks for known key formats, logins in addresses, passwords in text or typed into a password field, and the passwords and keys set in `backend/.env`. It reports the line and the kind, never the value.
+
+**Audit history:** each record holds the actor, the time, the files, the evidence for each test, the commit and the pull request, and every step including failures. Git ignores the records, and the app never deletes them.
+
 ### Job history
 
 `JobStore` writes each generation and execution job to `backend/data/jobs/<job id>.json`, which Git ignores. The newest 200 are kept. A job holds the actor, times, environment, issue keys, results, failures and run IDs. Test data values are replaced by their names, and scripts are not included. If the backend stops during a job, the job is shown as interrupted after the restart and its unfinished items as cancelled.
@@ -178,7 +222,8 @@ An approved script counts as edited, so generating it again backs it up first.
 | `runWithLangChain`, `executorService` | Called once per test case by the execution job |
 | `classifyFailure` | Decides whether a failed run may be healed |
 | Healing pipeline and `ErrorClassifier` | Suggest a new selector for a locator failure |
-| `ReviewService` | Records decisions on healed scripts and applies approved ones. Phase 6 will build on it |
+| `ReviewService` | Records decisions on healed scripts and applies approved ones |
+| `PublicationService` | Checks, previews and publishes saved scripts |
 | Existing UI panels, `useTestAgent`, `apiService` | Remain, with the Jira workspace beside them |
 
 ### Dependencies
@@ -248,6 +293,11 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 | Execution | A job interrupted by a restart is not resumed; its unfinished test cases can be run again |
 | Reports | Full reports of the newest 50 runs are kept. They can contain typed test data, so they stay on this machine and out of Git. Links in older reviews stop working when a report is removed |
 | Storage | Results of single runs are held in memory, with a partial copy in `/tmp` |
+| GitHub | The app cannot check that the token is limited to one repository. That is set on GitHub |
+| GitHub | A record shows that a pull request was created, not whether it was merged or closed later |
+| GitHub | The credential scan finds common forms. A password in an unusual place can be missed, so the preview still has to be read |
+| GitHub | The repository is public, and scripts contain the Jira title, the steps and the start page address |
+| GitHub | Runs from before Phase 6 have no fingerprint. Run the test again before publishing it |
 | Generation from typed steps | If the page cannot be read, code is generated without page elements, so selectors may be wrong |
 | Generation from typed steps | URLs and credentials are written into generated specs, and steps may be reworded |
 | Access | There is no authentication. The service is suitable only for a trusted local machine |
@@ -304,8 +354,8 @@ flowchart TB
 6. A healed test is shown apart from passed tests. Its fix reaches the saved script only after a person approves it.
 7. Failed assertions are never healed, because they may be real product defects.
 8. The GitHub service refuses to write to `main` and never merges. Pull requests go to the `autonomous-qa-agent` repository.
-9. Secrets stay in environment variables. Files are scanned for credentials before a commit.
-10. Reviews and jobs record an actor. It is a fixed local user now, so real users and roles can be added without changing stored data.
+9. Secrets stay in environment variables. Files are scanned for credentials before they are published.
+10. Jobs, reviews and pull request records have an actor. It is a fixed local user now, so real users and roles can be added without changing stored data.
 
 ### API routes
 
@@ -328,10 +378,10 @@ Routes added for the platform. Existing routes keep their paths.
 | `GET /api/reviews/:id` | Changed lines, audit trail and report links of a review |
 | `POST /api/reviews/:id/approve` | Approve, and replace the saved script. The comment is optional |
 | `POST /api/reviews/:id/reject` | Reject. A comment is required |
-
-| Planned | Phase | Purpose |
-|---|---|---|
-| `POST /api/github/pull-requests` | 6 | Open a PR from approved items |
+| `GET /api/github` | Whether pull requests can be created, without the token |
+| `POST /api/github/preview` | What a pull request for these test cases would contain. Sends nothing |
+| `POST /api/github/pull-requests` | Create the pull request of a confirmed preview |
+| `GET /api/github/pull-requests` | Records of the newest 100 pull requests |
 
 ### Folder changes
 
@@ -340,12 +390,11 @@ backend/src/
   providers/     TestManagementProvider interface and Jira provider
   config/        Environment, Jira mapping, healing and LLM settings
   jobs/          Generation and execution jobs
-  store/         Job history and reviews
+  store/         Job history, reviews and pull request records
   review/        Review of healed scripts
-  github/        Planned, Phase 6: credential scan, GitHub API client and pull requests
+  github/        Publishing rules, credential scan, GitHub client and pull requests
 frontend/src/
-  components/workspace/   Selectors, generation, execution, review and history panels.
-                          Planned, Phase 6: PR dialog
+  components/workspace/   Selectors, generation, execution, review, pull request and history panels
   hooks/                  State of the workspace, environments, jobs, reviews and history
 ```
 
@@ -360,8 +409,8 @@ No existing folder is moved or renamed.
 | 2 | Done | Jira provider and Project → Application → Module → Test case selection |
 | 3 | Done | Bulk generation from Jira test cases |
 | 4 | Done | STAGE/UAT environments, individual and bulk execution with progress, cancel and retry, job history, and healing of locator failures only |
-| 5 | Built, in review | Human review of healed scripts: differences, approval or rejection, audit trail and clean-up of healed copies |
-| 6 | Planned | GitHub branch, commit and pull request |
+| 5 | Done | Human review of healed scripts: differences, approval or rejection, audit trail and clean-up of healed copies |
+| 6 | Built, in review | Pull requests for tested scripts: preview, confirmation, credential scan, branch, commit, duplicate prevention and audit history |
 | 7 | Planned | Readiness for multiple users: authentication, roles and audit history |
 
 Each phase starts only after the previous one is approved.

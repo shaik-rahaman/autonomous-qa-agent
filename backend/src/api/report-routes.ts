@@ -14,7 +14,7 @@ function getNotice(runId: string, reviews: ReviewService): string | undefined {
   const review = reviews.findByRun(runId);
   if (!review && !executorService.getExecution(runId)?.healed) return undefined;
   const label = getOutcomeLabel(getOutcome('passed', true, review?.status));
-  return `<div role="status" style="padding:12px 16px;background:#3b2f00;color:#ffe08a;font:bold 14px sans-serif">${label}<span style="font-weight:normal"> · This run used a healed copy of the script</span></div>`;
+  return `<div role="status" style="padding:12px 16px;background:#3b2f00;color:#ffe08a;font:14px/1.5 sans-serif"><strong>Review outcome: ${label}</strong><br>The counts below are Playwright's raw result of running a healed copy of the script. They do not show whether the healing was approved.</div>`;
 }
 
 export function createReportRouter(reviews: ReviewService): Router {

@@ -6,6 +6,7 @@ import { apiService } from '@/utils/api-client';
 import { ExecutionJobPanel } from './ExecutionJobPanel';
 import { GenerationPanel } from './GenerationPanel';
 import { JobHistory } from './JobHistory';
+import { PullRequestPanel } from './PullRequestPanel';
 import { ReviewPanel } from './ReviewPanel';
 
 interface SelectProps {
@@ -169,6 +170,7 @@ export const TestCaseSelector = () => {
       <GenerationPanel />
       <ExecutionJobPanel />
       <ReviewPanel />
+      <PullRequestPanel />
       <JobHistory />
     </div>
   );

@@ -71,6 +71,7 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
                     <p className="font-bold text-white capitalize">{healedPass?.label || 'Test Passed'}</p>
                     {executionResults && (
                       <p className="text-sm text-gray-400">
+                        {healedPass && "Playwright's raw count: "}
                         {executionResults.passed} passed · {executionResults.failed} failed · {executionResults.skipped} skipped
                       </p>
                     )}
@@ -130,6 +131,7 @@ export const ReportViewer = ({ isLoading = false }: ReportViewerProps) => {
               </p>
               {executionResults && (
                 <p className="text-sm text-gray-300 mt-1 break-words">
+                  {healedPass && "Playwright's raw count: "}
                   <span className="text-green-400 font-bold">{executionResults.passed}</span> passed · 
                   <span className="text-red-400 font-bold ml-1">{executionResults.failed}</span> failed · 
                   <span className="text-yellow-400 font-bold ml-1">{executionResults.skipped}</span> skipped

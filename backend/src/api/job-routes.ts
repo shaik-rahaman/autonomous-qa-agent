@@ -23,6 +23,7 @@ type Job = GenerationJob | ExecutionJob;
 const dataFolder = (name: string) => path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', name);
 export const historyFolder = () => dataFolder('jobs');
 export const reviewFolder = () => dataFolder('reviews');
+export const publicationFolder = () => dataFolder('publications');
 
 /** Progress only. Scripts are fetched one at a time. */
 function toGenerationItem({ result, ...item }: GenerationItem) {
@@ -75,7 +76,7 @@ function isWebUrl(value: unknown): value is string {
   }
 }
 
-function findKeysProblem(issueKeys: unknown): string | undefined {
+export function findKeysProblem(issueKeys: unknown): string | undefined {
   if (!Array.isArray(issueKeys) || issueKeys.length === 0 || !issueKeys.every((key) => typeof key === 'string' && ISSUE_KEY.test(key))) {
     return 'issueKeys must be a list of Jira issue keys';
   }
@@ -87,10 +88,8 @@ function readEnvironment(value: unknown): Environment | { problem: string; baseU
   return isEnvironmentName(value) ? getEnvironment(value) : { problem: 'environment must be STAGE or UAT' };
 }
 
-/** Without a history folder, jobs are kept in memory only. */
-export function createJobRouter(folder?: string, reviews = new ReviewService()): Router {
+export function createJobRouter(store = new JobStore(), reviews = new ReviewService()): Router {
   const router = Router();
-  const store = new JobStore(folder);
   const generation = new GenerationJobs(new JiraProvider(), store);
   const execution = new ExecutionJobs(store, reviews);
   const find = (id: string) => store.get(id) as Job | undefined;

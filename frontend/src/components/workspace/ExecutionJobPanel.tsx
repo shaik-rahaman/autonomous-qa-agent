@@ -44,7 +44,7 @@ export const ExecutionJobPanel = () => {
 
   const openReview = useReviews((state) => state.open);
   const active = isExecuting(job);
-  const { outcomes, unfinished } = summarize(job?.items || []);
+  const { outcomes, unfinished, raw } = summarize(job?.items || []);
 
   if (selected.length === 0 && !job) return null;
 
@@ -79,6 +79,11 @@ export const ExecutionJobPanel = () => {
                 {describeCounts(outcomes)}
                 {job.status === 'interrupted' && '. The backend stopped during this run'}
               </p>
+              {raw && (
+                <p className="text-xs text-gray-400">
+                  Playwright's raw count: {raw.passed} passed, {raw.failed} failed. It includes healed copies and does not show approval.
+                </p>
+              )}
             </div>
             {job.status === 'running' && (
               <button onClick={cancel} className="ml-auto font-bold text-gray-300 underline">Cancel</button>

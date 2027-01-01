@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ReviewDetails, ReviewEvent, ReviewStatus } from '@/hooks/useReviews';
+import { DiffView } from './DiffView';
 
 export const REVIEW_STATUS: Record<ReviewStatus, { label: string; color: string }> = {
   pending: { label: 'Awaiting review', color: 'text-yellow-400' },
@@ -17,9 +18,7 @@ const ACTION: Record<ReviewEvent['action'], string> = {
   superseded: 'Replaced by a newer run',
 };
 
-const ACTOR: Record<string, string> = { local: 'Local user', system: 'System' };
-const LINE = { same: 'text-gray-400', removed: 'bg-red-900/40 text-red-200', added: 'bg-green-900/40 text-green-200' };
-const SIGN = { same: ' ', removed: '-', added: '+' };
+export const ACTOR: Record<string, string> = { local: 'Local user', system: 'System' };
 
 interface ReviewViewProps {
   review: ReviewDetails;
@@ -62,17 +61,7 @@ export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: Rev
 
       <section>
         <h3 className="font-bold text-white">Change to the saved script</h3>
-        <div className="mt-1 max-h-80 overflow-auto rounded-xl border border-gray-700 bg-gray-900 font-mono text-xs">
-          {review.diff.map((place, i) => (
-            <div key={i} className={`w-max min-w-full py-2 ${i ? 'border-t border-gray-700' : ''}`}>
-              {place.map(({ type, text, line }, j) => (
-                <div key={j} className={`whitespace-pre px-3 ${LINE[type]}`}>
-                  {`${String(line).padStart(4)} ${SIGN[type]} ${text}`}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
+        <DiffView diff={review.diff} />
       </section>
 
       {error && <p role="alert" className="rounded-xl border border-red-700 bg-red-900/30 p-3 text-red-300 break-words">{error}</p>}

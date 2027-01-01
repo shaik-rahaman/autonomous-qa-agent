@@ -42,9 +42,13 @@ it.each(LABELS)('%s is shown as "%s" in the list and in single runs', (outcome, 
   const list = renderToStaticMarkup(<ExecutionJobPanel />);
   expect(list).toContain(`>${label}</span>`);
   expect(list).toContain(`1 ${label}`);
+  expect(list).toContain('raw count: 1 passed, 0 failed');
 
-  useTestAgent.setState({ executionStatus: 'passed', healed: true, outcome });
-  for (const html of panels()) expect(html).toContain(label);
+  useTestAgent.setState({ executionStatus: 'passed', healed: true, outcome, executionResults: { passed: 1, failed: 0, skipped: 0, total: 1 } });
+  for (const html of panels()) {
+    expect(html).toContain(label);
+    expect(html).toContain('raw count');
+  }
 });
 
 it('an ordinary pass stays "Passed"', () => {
@@ -52,6 +56,7 @@ it('an ordinary pass stays "Passed"', () => {
   for (const html of panels()) {
     expect(html).toMatch(/passed/i);
     expect(html).not.toContain('Passed –');
+    expect(html).not.toContain('raw count');
   }
 });
 

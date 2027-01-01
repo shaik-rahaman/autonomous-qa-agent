@@ -5,7 +5,7 @@ import { runWithLangChain } from '../../orchestrator/langchain.orchestrator';
 import { ReviewService } from '../../review/review.service';
 import { JobStore } from '../../store/job-store';
 import { resolvePwAiAgentsGeneratedDir } from '../../utils/repo-utils';
-import { ExecutionJob, ExecutionJobs } from '../execution-jobs';
+import { ExecutionJob, ExecutionJobs, hashScript } from '../execution-jobs';
 
 jest.mock('../../orchestrator/langchain.orchestrator', () => ({ runWithLangChain: jest.fn() }));
 jest.mock('../../execution/run-artifacts', () => ({ ...jest.requireActual('../../execution/run-artifacts'), readRunReport: jest.fn() }));
@@ -123,4 +123,17 @@ it('asks for no review when the healed copy failed, and says so when a review ca
   await finish(unsaved);
   expect(unsaved.items[0]).toMatchObject({ status: 'passed', error: expect.stringContaining('disk full') });
   expect(unsaved.items[0].reviewId).toBeUndefined();
+});
+
+it('records which version was run, unless it changed during the run', async () => {
+  ['ZZRUN-1', 'ZZRUN-2'].forEach((key) => write(key));
+  const file = path.join(scripts, 'ZZRUN-1.spec.ts');
+  const version = hashScript(fs.readFileSync(file, 'utf-8'));
+  run.mockImplementation(async ({ testFile }) => {
+    if (testFile === 'ZZRUN-2.spec.ts') fs.appendFileSync(path.join(scripts, testFile), '// edited\n');
+    return { id: `run-${testFile}`, status: 'passed', errors: [] };
+  });
+  const job = new ExecutionJobs().start(['ZZRUN-1', 'ZZRUN-2'], STAGE);
+  expect(await finish(job)).toEqual(['passed', 'passed']);
+  expect(job.items.map((item) => item.scriptHash)).toEqual([version, undefined]);
 });

@@ -6,7 +6,12 @@ import 'dotenv/config';
 import express, { Express } from 'express';
 import routes from './api/routes';
 import jiraRoutes from './api/jira-routes';
-import { createJobRouter, historyFolder, reviewFolder } from './api/job-routes';
+import { createGitHubRouter } from './api/github-routes';
+import { createJobRouter, historyFolder, publicationFolder, reviewFolder } from './api/job-routes';
+import { takeGitHubSettings } from './config/github';
+import { PublicationService } from './github/publication.service';
+import { JobStore } from './store/job-store';
+import { RecordStore } from './store/record-store';
 import { createReportRouter } from './api/report-routes';
 import { createReviewRouter } from './api/review-routes';
 import { getOutcome, getOutcomeLabel } from './review/outcome';
@@ -16,6 +21,8 @@ import { executorService } from './execution/executor-service';
 import { logger } from './utils/logger';
 import { initializePlaywrightBrowsers } from './execution/browser-setup';
 
+// Taken before anything can start a child process, which must not inherit the token
+const gitHub = takeGitHubSettings();
 const app: Express = express();
 const PORT = process.env.PORT || 3333;
 
@@ -42,6 +49,7 @@ app.use((req, res, next) => {
 
 const reviews = new ReviewService(new ReviewStore(reviewFolder()));
 app.locals.reviews = reviews;
+const jobs = new JobStore(historyFolder());
 
 app.use('/report', createReportRouter(reviews));
 
@@ -215,8 +223,9 @@ app.get('/report/:id', (req, res) => {
 // Routes
 app.use('/api', routes);
 app.use('/api', jiraRoutes);
-app.use('/api', createJobRouter(historyFolder(), reviews));
+app.use('/api', createJobRouter(jobs, reviews));
 app.use('/api', createReviewRouter(reviews));
+app.use('/api', createGitHubRouter(new PublicationService(gitHub, jobs, reviews, new RecordStore(publicationFolder()))));
 
 // Root endpoint
 app.get('/', (req, res) => {

@@ -61,7 +61,7 @@ beforeAll(async () => {
   });
   new JobStore(folder).save({ id: jobId, type: 'execute', actor: 'local', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(), status: 'completed', environment: 'STAGE', items } as any);
 
-  const app = express().use(express.json()).use('/report', createReportRouter(reviews)).use('/api', routes).use('/api', createJobRouter(folder, reviews));
+  const app = express().use(express.json()).use('/report', createReportRouter(reviews)).use('/api', routes).use('/api', createJobRouter(new JobStore(folder), reviews));
   app.locals.reviews = reviews;
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -88,7 +88,10 @@ describe.each(CASES.map((entry, i) => [i, ...entry] as const))('%i: %s, healed %
   it('is shown in the report, and only for a healed pass', async () => {
     const page = (await http.get(`/report/${runId(i)}/`)).data;
     expect(page).toContain('<div id="root">');
-    if (notice) expect(page).toContain(notice);
+    if (notice) {
+      expect(page).toContain(`Review outcome: ${notice}`);
+      expect(page).toContain("Playwright's raw result");
+    }
     else expect(page).not.toContain('role="status"');
   });
 });
