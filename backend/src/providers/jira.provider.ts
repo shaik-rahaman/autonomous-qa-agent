@@ -1,6 +1,7 @@
 import { getApplicationField, getTestCaseJql } from '../config/jira-mapping';
-import { JiraApiError, JiraClient, JiraField } from '../jira/jira.client';
+import { getAcceptanceCriteriaField, JiraApiError, JiraClient, JiraField } from '../jira/jira.client';
 import { JiraMapper } from '../jira/jira.mapper';
+import { readTestSteps } from '../jira/test-steps';
 import { JiraIssue } from '../types';
 import {
   Applications,
@@ -12,12 +13,16 @@ import {
   TestManagementProvider,
 } from './test-management.provider';
 
-const MAX_TEST_CASES = 500;
-const MAX_ISSUES_SCANNED_FOR_APPLICATIONS = 1000;
+const MAX_TEST_CASES = 5000;
+const MAX_DESCRIPTION = 2000;
+const MAX_ISSUES_SCANNED_FOR_APPLICATIONS = 5000;
 
 const quote = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-const testCasesIn = (projectKey: string) => `project = ${quote(projectKey)} AND (${getTestCaseJql()})`;
+const testCasesIn = (projectKey: string) => {
+  const filter = getTestCaseJql();
+  return `project = ${quote(projectKey)}${filter ? ` AND (${filter})` : ''}`;
+};
 
 export class JiraProvider implements TestManagementProvider {
   async listProjects(): Promise<Project[]> {
@@ -56,6 +61,9 @@ export class JiraProvider implements TestManagementProvider {
       'status',
       'priority',
       'components',
+      'issuetype',
+      'description',
+      ...[getAcceptanceCriteriaField()].filter((field): field is string => !!field),
     ]);
     return {
       testCases: issues.slice(0, MAX_TEST_CASES).map(toTestCase),
@@ -107,11 +115,17 @@ function fieldValues(value: unknown): string[] {
 
 function toTestCase(issue: JiraIssue): TestCaseSummary {
   const fields = issue.fields as any;
+  const content = JiraMapper.extractRawContent(issue);
+  const { steps } = readTestSteps(content);
   return {
     key: issue.key,
     summary: issue.summary,
     status: fields?.status?.name,
     priority: fields?.priority?.name,
     modules: (fields?.components || []).map((component: { name: string }) => component.name),
+    type: fields?.issuetype?.name,
+    description: content === issue.summary ? '' : content.slice(0, MAX_DESCRIPTION),
+    stepCount: steps.length,
+    isReady: steps.some((step) => step.kind === 'action'),
   };
 }

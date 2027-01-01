@@ -8,7 +8,7 @@ const Page = ({ title, text, children }: { title: string; text?: string; childre
     <div className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-gray-700 bg-gray-800 p-6">
       <div>
         <p className="text-sm text-gray-400">Autonomous QA Agent</p>
-        <h1 className="text-xl font-bold text-white">{title}</h1>
+        <h1 className="text-xl font-bold text-gray-50">{title}</h1>
         {text && <p className="mt-1 text-sm text-gray-400">{text}</p>}
       </div>
       {children}

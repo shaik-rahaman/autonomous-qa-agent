@@ -45,7 +45,7 @@ flowchart TB
 
 | Folder | Role |
 |---|---|
-| `frontend/` | React UI: sign-in, Jira, Execute Script, Healing Lab and Administration. State is in Zustand |
+| `frontend/` | React UI with one page per step of the work: Jira & Test Cases, Script Generation, Test Execution, Reports, GitHub Integration and Administration. State is in Zustand |
 | `backend/src/api/` | HTTP routes |
 | `backend/src/auth/` | Accounts, passwords, sessions, roles and the guard in front of every route |
 | `backend/src/audit/` | Activity log |
@@ -66,14 +66,14 @@ flowchart TB
 
 ### Main flows
 
-1. **Select:** the UI lists projects, modules and test cases from Jira, and any number of test cases can be selected. The selection is held in `useWorkspace`.
+1. **Select:** the UI lists projects, modules and every issue of the project from Jira. Issues with test steps can be selected, in any number. The selection is held in `useWorkspace`, and survives filtering, changing pages and reloading the tab.
 2. **Fetch:** `POST /api/jira/fetch-issue` reads one issue and converts it to numbered steps.
 3. **Generate:** `POST /api/jobs/generate` generates scripts for one or more Jira test cases, in the background. `POST /api/generate-test` still generates one script from typed steps: it creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
-4. **Execute:** `POST /api/jobs/execute` runs the scripts of one or more test cases in STAGE or UAT, in the background. `POST /api/execute` still runs one spec and responds when it has finished. Both use the same run, heal and retry sequence, described below.
+4. **Execute:** `POST /api/jobs/execute` runs generated scripts, scripts from the GitHub repository, or both, in STAGE or UAT, in the background. `POST /api/execute` still runs one spec and responds when it has finished. Both use the same run, heal and retry sequence, described below.
 5. **Review:** a person compares the healed copy with the saved script, then approves or rejects it. See [Reviewing healed scripts](#reviewing-healed-scripts).
 6. **Publish:** a person previews tested scripts and confirms a pull request. See [Publishing to GitHub](#publishing-to-github).
 
-Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 50 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
+Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 200 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
 
 `runWithLangChain` is a fixed sequence. It uses LangChain tool wrappers, but no model decides the order of steps. `MCPClient` does not connect to an MCP server; `MCP_SERVER_URL` is stored but unused.
 
@@ -82,14 +82,16 @@ Each run writes its report, results and failure page to `pw-ai-agents/runs/<exec
 `POST /api/jobs/generate` takes issue keys and a start URL, and returns at once. `GenerationJobs` then handles one test case at a time, so a failure does not stop the others:
 
 1. `readTestSteps` reads the listed steps and expected results, without rewording, merging or dropping any. A test case without listed steps fails.
-2. `MCPClient` reads the start page once per job. If it cannot be read, nothing is generated.
-3. The LLM writes only the code inside each step. `buildSpec` writes the rest: one `test.step` per Jira step, titled with Jira's wording.
-4. If Jira states the same result twice in a row, and both steps have the same check, they become one `test.step` titled with both texts. The `.feature` file keeps both lines.
-5. `buildSpec` rejects the script if a step has no code, an expected result is not checked, a typed value is not in Jira, a failure could be hidden, or it does not compile against `pw-ai-agents`. The LLM gets one more attempt with the reasons.
-6. Only an accepted script is saved, as `<issue key>.spec.ts`, with a `.feature` file built directly from the Jira steps. Each file ends with a checksum. If an existing file was edited since it was generated, it is first copied to a `.bak` file beside it, and the UI says so.
+2. `PageExplorer` reads the start page once per job. If it cannot be read, nothing is generated. If that page has a sign-in form and the environment has `USERNAME` and `PASSWORD` test data, it signs in once and also reads the page behind it and up to three pages whose links the steps name. It presses no other button and sends no other form.
+3. `readProjectContext` reads the Playwright project: configuration, helpers, page objects and fixtures. Scripts use them where they fit. Helpers that wait for a fixed time, open a fixed address or need a CSS selector are left out, and the UI says why.
+4. The LLM writes only the code inside each step, with locators in this order: role, label, placeholder, test ID, ID or name, other CSS. XPath is refused. `buildSpec` writes the rest: one `test.step` per Jira step, titled with Jira's wording.
+5. If Jira states the same result twice in a row, and both steps have the same check, they become one `test.step` titled with both texts. The `.feature` file keeps both lines.
+6. `buildSpec` rejects the script if a step has no code, a sign-in step does not sign in, an expected result is not checked, a typed value is not in Jira, a failure could be hidden, or it does not compile against `pw-ai-agents`. The LLM gets one more attempt with the reasons.
+7. Only an accepted script is saved, as `<issue key>.spec.ts`, with a `.feature` file built directly from the Jira steps. Each file ends with a checksum. If an existing file was edited since it was generated, it is first copied to a `.bak` file beside it, and the UI says so.
 
 - **Test data:** a value Jira does not state, such as a password, becomes `testData("PASSWORD")`. It is read from `backend/.env` when the script runs; see [Environments](#environments).
-- **Later pages:** only the start page is inspected. Steps that use elements not found there are listed for a person to check.
+- **Pages that were not read:** steps that use elements found on none of the inspected pages are listed for a person to check.
+- **Editing:** a person can edit both files in the UI. `findScriptProblems` refuses code that leaves the browser page, such as file or process access, and the earlier version is kept as a `.bak` file. An edited script has to pass a run before it can be published.
 
 ### Environments
 
@@ -117,6 +119,10 @@ Before a run, the script is refused if:
 
 A pass is accepted only if Playwright's report shows that this test case was run.
 
+### Running scripts from GitHub
+
+`RepositoryScripts` reads the base branch of the configured repository into `backend/data/repository/`, which Git ignores. A script runs from that copy, so neither the repository nor the local Playwright project changes. It is refused, with the reason, if it opens an address outside the environment or one that cannot be checked. When one of its locators is healed, the result shows the change, but it is not put up for review: change the script in the repository.
+
 ### Failure types and healing
 
 `classifyFailure` reads Playwright's report and names the kind of failure. This applies to every run, including single runs and the Healing Lab.
@@ -133,6 +139,8 @@ Two locator failures are not healed, because healing would change a check:
 
 - a check in the test uses the same selector as the failed step
 - the ambiguous locator is inside a check
+
+The result says why a locator failure was not healed. `getBy…()` locators are healed by `semantic-healer.ts`: the closest element by its text, or else the one the LLM picks from the elements on the page.
 
 **Healed copies:** healing writes a copy of the script with one selector replaced, named `temp-healed-<run id>-<script name>`, to the generated scripts folder, and runs it once. The copy is deleted after that run. Healing never changes the saved script, so the next run starts from the saved script again unless the change was approved.
 
@@ -280,7 +288,7 @@ Checked read-only against the configured Jira site on 2027-01-01.
 - `JIRA_ACCEPTANCE_CRITERIA_FIELD` can name an acceptance criteria field by ID, for example `customfield_12345`. When set and filled in, it is used before the description.
 - No Xray, Zephyr or other test-step field exists.
 - Issues GEN-28, GEN-29 and GEN-30 contain structured steps. GEN-1 to GEN-25 are one-sentence user stories.
-- There is no "Test" issue type. Test cases are marked with a label instead, `test-case` by default; no issue had it when this was checked.
+- There is no "Test" issue type. An issue counts as a test case when its description lists steps. `JIRA_TEST_CASE_JQL` can narrow the list, for example to a label.
 
 ### Step extraction
 
@@ -299,26 +307,28 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 | Setting | Meaning | When unset |
 |---|---|---|
 | `JIRA_APPLICATION_FIELD` | Name or ID of the custom field that holds the Application. It must be a select list or labels field | There is no Application level |
-| `JIRA_TEST_CASE_JQL` | JQL that identifies test cases | `labels = "test-case"` |
+| `JIRA_TEST_CASE_JQL` | JQL that limits which issues are listed | All issues of the project are listed |
 
 - A field that is missing, ambiguous or of an unsupported type is reported as an error.
 - Application values are those in use on the project's test cases, because listing every option of a field needs Jira admin rights.
-- The UI shows Application and Module only when Jira returns values for them.
-- At most 500 test cases are listed. The UI says when there are more.
+- When Jira has no values for Application or Module, the UI says so and shows all issues of the project.
+- At most 5,000 issues are listed. The UI says when there are more.
 
 ## Known limitations
 
 | Area | Limitation |
 |---|---|
 | Generation jobs | An accepted script compiles and covers every step, but only running it proves that its selectors work |
+| Generation jobs | Pages that are only reached by pressing a button, or with a second sign-in step, are not read |
 | Healing | If a check does not find its element, it is reported as a failed check, even if its locator is what is wrong |
 | Healing | `status` is `passed` for every healed pass, whatever its review says. Anything that reads results should use `outcome` |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Reviews | A review holds the full script, including any credentials written into it, so the files stay out of Git |
 | Reviews | Healed runs from before Phase 5 have no review. Run the test again to get one |
 | Execution | Single runs from Test Input, Execute Script and the Healing Lab still wait on one request, up to 15 minutes |
+| Execution | Healed scripts from GitHub cannot be approved or published in the app |
 | Execution | A job interrupted by a restart is not resumed; its unfinished test cases can be run again |
-| Reports | Full reports of the newest 50 runs are kept. They can contain typed test data, so they stay on this machine and out of Git. Links in older reviews stop working when a report is removed |
+| Reports | Full reports of the newest 200 runs are kept. They can contain typed test data, so they stay on this machine and out of Git. Links in older reviews stop working when a report is removed |
 | Storage | Results of single runs are held in memory, with a partial copy in `/tmp` |
 | GitHub | The app cannot check that the token is limited to one repository. That is set on GitHub |
 | GitHub | A record shows that a pull request was created, not whether it was merged or closed later |
@@ -396,14 +406,20 @@ Routes added for the platform. Existing routes keep their paths.
 | `GET /api/jira/projects` | List projects |
 | `GET /api/jira/projects/:key/applications` | Values of the configured Application field |
 | `GET /api/jira/projects/:key/modules` | Jira components |
-| `GET /api/jira/test-cases` | Test cases, filtered by `project`, `application` and `module` |
+| `GET /api/jira/test-cases` | Issues with their steps counted, filtered by `project`, `application` and `module` |
 | `GET /api/environments` | STAGE and UAT names and addresses, without test data |
 | `POST /api/jobs/generate` | Generate scripts for one or more test cases |
-| `POST /api/jobs/execute` | Run one or more test cases in STAGE or UAT |
-| `GET /api/jobs` | The newest 50 generation and execution jobs, optionally for one `issueKey` |
+| `POST /api/jobs/execute` | Run test cases (`issueKeys`), GitHub scripts (`repositoryPaths`) or both in STAGE or UAT |
+| `GET /api/jobs` | The newest 200 generation and execution jobs, optionally for one `issueKey` |
 | `GET /api/jobs/:id` | Progress and result of each test case in a job |
 | `POST /api/jobs/:id/cancel` | Cancel a job |
 | `GET /api/jobs/:id/scripts/:key` | Current script and Gherkin of a test case in a generation job |
+| `GET /api/scripts`, `GET /api/scripts/:key` | Scripts on this computer, with their latest result and whether they can be published |
+| `POST /api/scripts/:key` | Save an edit, if it passes the checks |
+| `GET /api/project-context` | What generated scripts reuse from the Playwright project |
+| `GET /api/repository/scripts`, `GET /api/repository/script` | Scripts on the base branch in GitHub |
+| `GET /api/runs/:id` | Steps, errors, log and screenshots of a run |
+| `GET /api/settings` | Configuration for administrators: names and addresses, never a secret |
 | `GET /api/reviews` | Pending reviews, and the newest 200 decided ones |
 | `GET /api/reviews/:id` | Changed lines, audit trail and report links of a review |
 | `POST /api/reviews/:id/approve` | Approve, and replace the saved script. The comment is optional |
@@ -432,7 +448,9 @@ backend/src/
   auth/          Accounts, sessions, roles and the guard
   audit/         Activity log
 frontend/src/
-  components/workspace/   Selectors, generation, execution, review, pull request and history panels
+  pages/                  One file per page
+  components/layout/      Navigation
+  components/workspace/   Results, reviews and pull requests
   components/account/     Sign-in, account menu and administration
   hooks/                  State of the workspace, environments, jobs, reviews and history
 ```
@@ -451,5 +469,6 @@ No existing folder is moved or renamed.
 | 5 | Done | Human review of healed scripts: differences, approval or rejection, audit trail and clean-up of healed copies |
 | 6 | Done | Pull requests for tested scripts: preview, confirmation, credential scan, branch, commit, duplicate prevention and audit history |
 | 7 | Built, in review | Accounts, sessions, roles, reviewer identity, activity log and signed records |
+| 8 | Built, in review | Multi-page UI, all issues of a project, editing of scripts, project-aware generation, inspection behind the sign-in, scripts from GitHub, healing of `getBy…()` locators, run details and comparison |
 
 Each phase starts only after the previous one is approved.

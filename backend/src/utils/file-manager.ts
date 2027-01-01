@@ -28,6 +28,8 @@ interface FileVersion {
 
 const checksum = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
+const CHECKSUM_LINE = /^([\s\S]*\n)(?:\/\/|#) checksum: (\w+)\n$/;
+
 /** Ends the file with a checksum, which shows later whether someone edited it. */
 function withChecksum(content: string, comment: string): string {
   const text = `${content.trimEnd()}\n`;
@@ -38,8 +40,7 @@ function withChecksum(content: string, comment: string): string {
 function backUpIfEdited(filePath: string): string[] {
   if (!fs.existsSync(filePath)) return [];
   const saved = fs.readFileSync(filePath, 'utf-8');
-  const [, text, sum] = saved.match(/^([\s\S]*\n)(?:\/\/|#) checksum: (\w+)\n$/) || [];
-  if (text !== undefined && checksum(text) === sum) return [];
+  if (FileManager.isAsGenerated(saved)) return [];
 
   const backup = backUp(filePath);
   logger.warn(`${path.basename(filePath)} was edited. Kept as ${backup}`);
@@ -155,6 +156,30 @@ export class FileManager {
     const backup = backUp(filePath);
     writeFileAtomically(filePath, replacement);
     return backup;
+  }
+
+  /** Saves a person's edit after backing up what it replaces. Files that stay the same are left alone. */
+  static saveEdit(baseName: string, code: string, gherkin: string): { backups: string[] } {
+    const files: [string, string][] = [[path.join(SCRIPTS_DIR, `${baseName}.spec.ts`), code], [path.join(GHERKIN_DIR, `${baseName}.feature`), gherkin]];
+    const changed = files.filter(([filePath, content]) => (fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : '') !== content);
+    const backups = changed.filter(([filePath]) => fs.existsSync(filePath)).map(([filePath]) => backUp(filePath));
+    changed.forEach(([filePath, content]) => writeFileAtomically(filePath, content));
+    return { backups };
+  }
+
+  /** Whether a saved file still is what was generated. */
+  static isAsGenerated(content: string): boolean {
+    const [, text, sum] = content.match(CHECKSUM_LINE) || [];
+    return text !== undefined && checksum(text) === sum;
+  }
+
+  /** Scripts named after a Jira issue, with the time they were last written. */
+  static listIssueScripts(): { key: string; modifiedAt: string }[] {
+    if (!fs.existsSync(SCRIPTS_DIR)) return [];
+    return fs
+      .readdirSync(SCRIPTS_DIR)
+      .filter((name) => /^[A-Z][A-Z0-9_]+-\d+\.spec\.ts$/.test(name))
+      .map((name) => ({ key: name.replace('.spec.ts', ''), modifiedAt: fs.statSync(path.join(SCRIPTS_DIR, name)).mtime.toISOString() }));
   }
 
   /**

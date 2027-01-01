@@ -21,3 +21,5 @@ backend/data/publications/
 backend/data/users/
 backend/data/keys/
 backend/data/audit/
+# Copies of the GitHub repository that its scripts run from
+backend/data/repository/

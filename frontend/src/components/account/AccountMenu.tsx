@@ -20,7 +20,7 @@ export const AccountMenu = () => {
   return (
     <>
       <details ref={menu} className="relative text-sm">
-        <summary className="cursor-pointer whitespace-nowrap rounded-lg bg-gray-700 px-3 py-2 font-bold text-white hover:bg-gray-600">{user.name}</summary>
+        <summary className="cursor-pointer whitespace-nowrap rounded-lg bg-gray-700 px-3 py-2 font-bold text-gray-50 hover:bg-gray-600">{user.name}</summary>
         <div className="absolute right-0 z-20 mt-2 flex w-56 flex-col gap-1 rounded-xl border border-gray-700 bg-gray-800 p-3 shadow-lg">
           <p className="break-words px-2 text-gray-400">{user.username} · {ROLE[user.role].label}</p>
           <button
@@ -38,7 +38,7 @@ export const AccountMenu = () => {
       </details>
       <dialog ref={dialog} aria-labelledby="password-title" className="w-full max-w-sm rounded-2xl border border-gray-700 bg-gray-800 p-6 text-gray-200 backdrop:bg-black/60">
         <div className="mb-4 flex">
-          <h2 id="password-title" className="text-lg font-bold text-white">Change password</h2>
+          <h2 id="password-title" className="text-lg font-bold text-gray-50">Change password</h2>
           <button onClick={() => dialog.current?.close()} className="ml-auto text-sm font-bold text-gray-300 underline">Close</button>
         </div>
         <PasswordForm

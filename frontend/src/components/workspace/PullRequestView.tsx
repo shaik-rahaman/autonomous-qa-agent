@@ -72,7 +72,7 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
     <div className="flex flex-col gap-4 p-6 text-sm text-gray-200">
       <div className="flex items-start gap-4">
         <div className="min-w-0">
-          <h2 id="pull-request-title" className="text-lg font-bold text-white">New pull request</h2>
+          <h2 id="pull-request-title" className="text-lg font-bold text-gray-50">New pull request</h2>
           <p className="break-words text-gray-400">
             {preview.repository} · into {preview.baseBranch}
             {preview.branch && <> · from <code>{preview.branch}</code></>}
@@ -92,8 +92,15 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
 
       {preview.title && (
         <section>
-          <h3 className="font-bold text-white">{preview.title}</h3>
+          <h3 className="font-bold text-gray-50">{preview.title}</h3>
           <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-gray-700 bg-gray-900 p-3 text-xs text-gray-300">{preview.body}</pre>
+        </section>
+      )}
+
+      {preview.commitMessage && (
+        <section>
+          <h3 className="font-bold text-gray-50">Commit message</h3>
+          <pre className="mt-1 whitespace-pre-wrap break-words rounded-xl border border-gray-700 bg-gray-900 p-3 text-xs text-gray-300">{preview.commitMessage}</pre>
         </section>
       )}
 

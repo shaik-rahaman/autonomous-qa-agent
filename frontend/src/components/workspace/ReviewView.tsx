@@ -45,7 +45,7 @@ export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onC
     <div className="flex flex-col gap-4 p-6 text-sm text-gray-200">
       <div className="flex items-start gap-4">
         <div className="min-w-0">
-          <h2 id="review-title" className="text-lg font-bold text-white break-words">
+          <h2 id="review-title" className="text-lg font-bold text-gray-50 break-words">
             Healed script: {review.issueKey || review.fileName}
           </h2>
           <p className="text-gray-400">
@@ -57,7 +57,7 @@ export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onC
       </div>
 
       <section>
-        <h3 className="font-bold text-white">Why the saved script failed</h3>
+        <h3 className="font-bold text-gray-50">Why the saved script failed</h3>
         <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs text-red-300">{review.failure}</pre>
         {reports.map(({ label, url }) => (
           <a key={label} href={url} target="_blank" rel="noreferrer" className="mr-4 text-xs font-bold text-blue-400 underline">{label}</a>
@@ -65,7 +65,7 @@ export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onC
       </section>
 
       <section>
-        <h3 className="font-bold text-white">Change to the saved script</h3>
+        <h3 className="font-bold text-gray-50">Change to the saved script</h3>
         <DiffView diff={review.diff} />
       </section>
 
@@ -79,7 +79,7 @@ export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onC
             saved script and keeps the old one as a backup. Rejecting changes nothing.
           </p>
           {review.obstacle && <p className="text-yellow-400">This cannot be approved: {review.obstacle}.</p>}
-          <label className="flex flex-col gap-1.5 font-bold text-white">
+          <label className="flex flex-col gap-1.5 font-bold text-gray-50">
             Comment
             <textarea
               value={comment}
@@ -110,7 +110,7 @@ export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onC
       )}
 
       <section>
-        <h3 className="font-bold text-white">Audit trail</h3>
+        <h3 className="font-bold text-gray-50">Audit trail</h3>
         <ol className="mt-1 flex flex-col gap-1.5 text-xs text-gray-300">
           {review.history.map((entry, i) => (
             <li key={i} className="break-words">

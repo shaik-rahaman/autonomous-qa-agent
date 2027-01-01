@@ -49,7 +49,8 @@ const handleError = (error: AxiosError) => {
     message,
   });
 
-  return new Error(message);
+  const problems = (error.response?.data as { problems?: string[] } | undefined)?.problems;
+  return Object.assign(new Error(message), { problems });
 };
 
 export const apiService = {

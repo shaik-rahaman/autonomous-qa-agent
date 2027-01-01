@@ -12,6 +12,8 @@ import { createJobRouter } from './api/job-routes';
 import { getAppOrigins, requireOwnPage } from './api/own-page';
 import { createReportRouter } from './api/report-routes';
 import { createReviewRouter } from './api/review-routes';
+import { createScriptRouter } from './api/script-routes';
+import { createSettingsRouter } from './api/settings-routes';
 import routes from './api/routes';
 import { AuditLog } from './audit/audit-log';
 import { Guard } from './auth/guard';
@@ -21,7 +23,8 @@ import { UserStore } from './auth/user-store';
 import { GitHubSettings } from './config/github';
 import { executorService } from './execution/executor-service';
 import { GitHubClient } from './github/github.client';
-import { PublicationService } from './github/publication.service';
+import { connect, PublicationService } from './github/publication.service';
+import { RepositoryScripts } from './github/repository-scripts';
 import { getOutcome, getOutcomeLabel } from './review/outcome';
 import { ReviewService } from './review/review.service';
 import { JobStore } from './store/job-store';
@@ -262,9 +265,14 @@ export function createApp({ gitHub, gitHubClient, dataFolder, serveUi }: AppOpti
   // Routes
   app.use('/api', routes);
   app.use('/api', jiraRoutes);
-  app.use('/api', createJobRouter(jobs, reviews));
+  const client = gitHubClient || connect(gitHub);
+  const publications = new PublicationService(gitHub, jobs, reviews, new RecordStore(folder('publications'), sealer('publication')), client);
+  const repository = new RepositoryScripts(gitHub, client, folder('repository'));
+  app.use('/api', createScriptRouter({ jobs, reviews, publications, repository }));
+  app.use('/api', createSettingsRouter());
+  app.use('/api', createJobRouter(jobs, reviews, repository));
   app.use('/api', createReviewRouter(reviews));
-  app.use('/api', createGitHubRouter(new PublicationService(gitHub, jobs, reviews, new RecordStore(folder('publications'), sealer('publication')), gitHubClient)));
+  app.use('/api', createGitHubRouter(publications));
 
   // After "npm run build" in frontend/, the backend can serve the UI itself
   const ui = path.resolve(__dirname, '../../frontend/dist');

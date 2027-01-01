@@ -1,11 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { ExecutionJobPanel } from '@/components/workspace/ExecutionJobPanel';
-import { GenerationPanel } from '@/components/workspace/GenerationPanel';
-import { PullRequestPanel } from '@/components/workspace/PullRequestPanel';
+import { findPage } from '@/App';
+import { AppShell } from '@/components/layout/AppShell';
 import { ReviewView } from '@/components/workspace/ReviewView';
 import { Permission, useSession } from '@/hooks/useSession';
+import { useScripts } from '@/hooks/useScripts';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import { ExecutionPage } from '@/pages/ExecutionPage';
+import { GenerationPage } from '@/pages/GenerationPage';
+import { GitHubPage } from '@/pages/GitHubPage';
 import { ActivityView } from './AdministrationPanel';
 import { SignInGate } from './SignInGate';
 
@@ -20,7 +23,7 @@ vi.mock('zustand', async (load) => {
   return { ...zustand, create: (init?: any) => (init ? create(init) : create) };
 });
 
-const signIn = (permissions: Permission[], mustChangePassword = false) => useSession.setState({ isLoaded: true, needsSetup: false, error: null, user: { permissions, mustChangePassword } as any });
+const signIn = (permissions: Permission[], mustChangePassword = false) => useSession.setState({ isLoaded: true, needsSetup: false, error: null, user: { permissions, mustChangePassword, name: 'Rita', username: 'rita', role: 'reviewer' } as any });
 const gate = () => renderToStaticMarkup(<SignInGate>the app</SignInGate>);
 beforeEach(() => {
   useWorkspace.setState({ selected: ['GEN-1'] });
@@ -45,13 +48,26 @@ it('says when the backend does not answer', () => {
 });
 
 it('offers each role only what it may do', () => {
-  const html = () => [<GenerationPanel />, <ExecutionJobPanel />, <PullRequestPanel />].map((panel) => renderToStaticMarkup(panel)).join('');
+  useScripts.setState({ scripts: [{ key: 'GEN-1', summary: 'Sign in', fileName: 'GEN-1.spec.ts', version: 'v', isEdited: false, publishing: { canPublish: true } }] });
+  const html = () => [<GenerationPage />, <ExecutionPage />, <GitHubPage />].map((page) => renderToStaticMarkup(page)).join('');
   signIn(['view', 'run-tests']);
-  expect(html()).toMatch(/Generate 1 script.*Run 1 test/s);
-  expect(html()).not.toContain('Preview pull request');
+  expect(html()).toMatch(/Regenerate 1 script.*Run 1 script/s);
+  expect(html()).not.toContain('Review changes of');
   signIn(['view', 'review', 'publish']);
-  expect(html()).not.toMatch(/Generate 1 script|Run 1 test/);
-  expect(html()).toContain('Preview pull request');
+  expect(html()).not.toMatch(/enerate 1 script|Run 1 script/);
+  expect(html()).toContain('Review changes of');
+});
+
+it('lists and opens Administration only for an administrator', () => {
+  const shell = () => renderToStaticMarkup(<AppShell page="test-cases">page</AppShell>);
+  signIn(['view', 'run-tests']);
+  expect(shell()).toMatch(/Test Cases.*Script Generation.*Test Execution.*Reports.*GitHub Integration/s);
+  expect(shell()).not.toContain('#/administration');
+  expect(findPage('administration', ['view'])).toBe('test-cases');
+  signIn(['view', 'administer']);
+  expect(shell()).toContain('#/administration');
+  expect(findPage('administration', ['view', 'administer'])).toBe('administration');
+  expect(findPage('nothing', ['view'])).toBe('test-cases');
 });
 
 it('shows a healing to everyone, but the decision only to a reviewer', () => {

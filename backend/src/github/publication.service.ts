@@ -50,6 +50,7 @@ export interface Preview {
   branch?: string;
   title?: string;
   body?: string;
+  commitMessage?: string;
   /** Why the publishable items together cannot be published */
   problem?: string;
   /** An open pull request that stands in the way */
@@ -101,6 +102,8 @@ const blobSha = (content: string) => createHash('sha1').update(`blob ${Buffer.by
 const event = (actor: string, action: PublicationEvent['action'], comment?: string): PublicationEvent => ({ at: new Date().toISOString(), actor, action, comment });
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+export const connect = ({ repository, token }: GitHubSettings) => (token ? new GitHubClient(repository, token) : undefined);
+
 export class PublicationService {
   private isPublishing = false;
   private isReconciled = false;
@@ -111,9 +114,9 @@ export class PublicationService {
     private jobs: JobStore,
     private reviews: ReviewService,
     private store = new RecordStore<Publication>(),
-    client?: GitHubClient
+    client = connect(settings)
   ) {
-    this.client = client || (settings.token ? new GitHubClient(settings.repository, settings.token) : undefined);
+    this.client = client;
   }
 
   getStatus() {
@@ -259,6 +262,7 @@ export class PublicationService {
     preview.branch = `${BRANCH_PREFIX}${tests.length === 1 ? tests[0].issueKey : `${tests.length}-tests`}-${version.slice(0, 10)}`;
     preview.title = buildTitle(tests);
     preview.body = buildBody(tests, actor);
+    preview.commitMessage = buildCommitMessage(tests);
     if (findSecrets(`${preview.title}\n${preview.body}\n${buildCommitMessage(tests)}`, known).length) {
       preview.problem = 'The Jira title of a test case contains a credential, and it would appear in the pull request';
     }

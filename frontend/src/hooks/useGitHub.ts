@@ -27,6 +27,7 @@ export interface Preview {
   branch?: string;
   title?: string;
   body?: string;
+  commitMessage?: string;
   problem?: string;
   existing?: { number: number; url: string };
 }

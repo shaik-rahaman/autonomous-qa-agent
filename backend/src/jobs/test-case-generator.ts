@@ -5,6 +5,7 @@ import { DOMResponse } from '../types';
 import { FileManager } from '../utils/file-manager';
 import { logger } from '../utils/logger';
 import { buildGherkin } from './gherkin-builder';
+import { readProjectContext } from './project-context';
 import { buildSpec } from './spec-builder';
 
 export interface GeneratedTestCase {
@@ -27,7 +28,9 @@ export async function generateTestCase(
   url: string,
   page: DOMResponse,
   provider: TestManagementProvider,
-  baseUrl?: string
+  baseUrl?: string,
+  /** Reads the pages after the start page that the steps name */
+  readLater: (steps: string[]) => Promise<DOMResponse[]> = async () => []
 ): Promise<GeneratedTestCase> {
   const testCase = await provider.getTestCase(key);
   if (!testCase) throw new Error(`${key} was not found in Jira`);
@@ -38,10 +41,13 @@ export async function generateTestCase(
     throw new Error('No test steps found. Add them to the Jira description as a numbered or bulleted list');
   }
 
+  const project = readProjectContext();
+  const laterPages = await readLater(steps.map(({ text }) => text));
+  const elements = [page, ...laterPages].flatMap((read) => read.elements);
   let rejected: { answer: string; problems: string[] } | undefined;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    const answer = await writeStepCode({ summary, notes, url, steps, page, rejected });
-    const spec = buildSpec({ key, summary, notes, url, baseUrl, steps, elements: page.elements, blocks: readStepCode(answer) });
+    const answer = await writeStepCode({ summary, notes, url, steps, page, laterPages, project, rejected });
+    const spec = buildSpec({ key, summary, notes, url, baseUrl, steps, elements, blocks: readStepCode(answer), project });
     if (spec.problems.length === 0) {
       const gherkin = buildGherkin(key, summary, steps);
       const { fileName, code, backups } = FileManager.saveCheckedTest(key, spec.code, gherkin);

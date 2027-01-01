@@ -35,6 +35,7 @@ const RULES: [method: string, path: RegExp, permission: Permission, action: stri
   ['POST', /^\/jira\/test-connection$/, 'view', ''],
   ['POST', /^\/jira\/(fetch-issue|fetch-issues|search|transform)$/, 'run-tests', ''],
   ['POST', /^\/scripts\/execute$/, 'run-pasted-scripts', 'run-pasted-script'],
+  ['POST', /^\/scripts\/[^/]+$/, 'run-tests', 'edit-script'],
   ['POST', /^\/healing-lab\/run$/, 'run-pasted-scripts', 'run-healing-lab'],
   ['POST', /^\/reviews\/[^/]+\/approve$/, 'review', 'approve-healing'],
   ['POST', /^\/reviews\/[^/]+\/reject$/, 'review', 'reject-healing'],
@@ -42,7 +43,7 @@ const RULES: [method: string, path: RegExp, permission: Permission, action: stri
   ['POST', /^\/github\/pull-requests$/, 'publish', 'create-pull-request'],
   ['POST', /^\/executions$/, 'administer', 'add-result'],
   ['GET', /^\/(debug\/.*|playwright-health)$/, 'administer', ''],
-  ['GET', /^\/(users|audit)$/, 'administer', ''],
+  ['GET', /^\/(users|audit|settings)$/, 'administer', ''],
   ['POST', /^\/users$/, 'administer', 'create-user'],
   ['PATCH', /^\/users\/[^/]+$/, 'administer', 'change-user'],
 ];

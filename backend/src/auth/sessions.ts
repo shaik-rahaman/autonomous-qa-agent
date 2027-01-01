@@ -1,8 +1,8 @@
 /** Signed-in sessions. They are held in memory, so a restart signs everyone out. */
 import { createHash, randomBytes } from 'crypto';
 
-const IDLE_MS = 2 * 60 * 60 * 1000;
-const MAX_MS = 12 * 60 * 60 * 1000;
+export const IDLE_MS = 2 * 60 * 60 * 1000;
+export const MAX_MS = 12 * 60 * 60 * 1000;
 
 interface Session {
   userId: string;

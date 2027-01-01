@@ -1,5 +1,6 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { toast } from 'react-hot-toast';
+import { Card } from '@/components/ui';
 import { ActivityLog, useAccounts } from '@/hooks/useAccounts';
 import { Account, Role, ROLE, useSession } from '@/hooks/useSession';
 import { BUTTON, Field, Problem } from './fields';
@@ -34,7 +35,7 @@ const AccountForm = () => {
       <Field label="Username" autoComplete="off" autoCapitalize="none" hint="Shown in reviews and public pull requests" value={account.username} onChange={(e) => set({ username: e.target.value })} />
       <Field label="Name" autoComplete="off" value={account.name} onChange={(e) => set({ name: e.target.value })} />
       <Field label="First password" type="password" autoComplete="new-password" minLength={12} maxLength={128} hint="At least 12 characters. Must be changed at the first sign-in" value={account.password} onChange={(e) => set({ password: e.target.value })} />
-      <div className="flex flex-col gap-1.5 text-sm font-bold text-white">
+      <div className="flex flex-col gap-1.5 text-sm font-bold text-gray-50">
         Role
         <RoleSelect label="Role" value={account.role} onChange={(role) => set({ role })} />
         <span className="text-xs font-normal text-gray-400">{ROLE[account.role].description}</span>
@@ -58,7 +59,7 @@ const AccountRow = ({ account, isSelf }: { account: Account; isSelf: boolean }) 
   return (
     <li className="flex flex-wrap items-center gap-3 py-3">
       <div className="min-w-0 flex-1">
-        <p className="break-words font-bold text-white">{account.name}{isSelf && ' (you)'}</p>
+        <p className="break-words font-bold text-gray-50">{account.name}{isSelf && ' (you)'}</p>
         <p className="break-words text-xs text-gray-400">
           {account.username}
           {!account.isActive && ' · Inactive'}
@@ -90,7 +91,7 @@ const describe = (action: string) => action.charAt(0).toUpperCase() + action.sli
 
 export const ActivityView = ({ activity }: { activity: ActivityLog }) => (
   <section className="flex flex-col gap-2">
-    <h2 className="text-lg font-bold text-white">Activity log</h2>
+    <h2 className="text-lg font-bold text-gray-50">Activity log</h2>
     {activity.problem ? (
       <Problem text={`The log does not pass its check. ${activity.problem}.`} />
     ) : (
@@ -115,26 +116,15 @@ export const ActivityView = ({ activity }: { activity: ActivityLog }) => (
   </section>
 );
 
-/** Accounts and the activity log, for administrators. */
-export const AdministrationPanel = () => {
-  const { users, activity, error, load } = useAccounts();
+/** Accounts, for administrators. */
+export const UsersPanel = () => {
+  const { users, error } = useAccounts();
   const userId = useSession((state) => state.user?.id);
-  useEffect(() => void load(), [load]);
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto rounded-2xl border border-gray-700 bg-gray-800 p-6 text-sm text-gray-200">
+    <div className="flex flex-col gap-6 text-sm text-gray-200">
       <Problem text={error} />
-      <section>
-        <h2 className="text-lg font-bold text-white">Accounts</h2>
-        <ul className="divide-y divide-gray-700">
-          {users.map((account) => <AccountRow key={account.id} account={account} isSelf={account.id === userId} />)}
-        </ul>
-      </section>
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-bold text-white">New account</h2>
-        <AccountForm />
-      </section>
-      {activity && <ActivityView activity={activity} />}
+      <Card title="Accounts"><ul className="-my-3 divide-y divide-gray-700">{users.map((account) => <AccountRow key={account.id} account={account} isSelf={account.id === userId} />)}</ul></Card>
+      <Card title="New account"><AccountForm /></Card>
     </div>
   );
 };

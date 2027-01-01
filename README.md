@@ -86,6 +86,7 @@ To run tests and create pull requests, `backend/.env` also needs:
 | `STAGE_BASE_URL`, `UAT_BASE_URL` | Full address of the application, without a username or password. An environment without one cannot be selected |
 | `STAGE_TEST_DATA_USERNAME`, `UAT_TEST_DATA_USERNAME` | Username the tests log in with in that environment |
 | `STAGE_TEST_DATA_PASSWORD`, `UAT_TEST_DATA_PASSWORD` | Its password |
+| `STAGE_TEST_DATA_<NAME>`, `UAT_TEST_DATA_<NAME>` | Any other value a script asks for. The Script Generation page lists the names |
 | `GITHUB_TOKEN` | Fine-grained personal access token |
 
 - **Environments:** STAGE and UAT are independent. Leave one empty if you do not use it.
@@ -130,7 +131,13 @@ See the [backend setup guide](backend/BACKEND_README.md#-environment-variables-e
 
 ## Dashboard
 
-![Dashboard](screenshots/dashboard.png)
+One page per step: Jira & Test Cases, Script Generation, Test Execution, Reports, GitHub Integration and Administration.
+
+![Test Execution](screenshots/dashboard.png)
+
+![A run with a healed and approved script](screenshots/report.png)
+
+![GitHub Integration](screenshots/github.png)
 
 ---
 

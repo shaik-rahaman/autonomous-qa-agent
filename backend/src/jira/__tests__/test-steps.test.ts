@@ -37,3 +37,10 @@ it('keeps a step that spans lines, and does not treat preconditions as steps', (
 it('finds no steps in a user story', () => {
   expect(read('As a nurse, I want to see my patients so that I can plan my day.')).toEqual([]);
 });
+
+it('reads numbered steps that were written in one paragraph', () => {
+  const texts = (content: string) => readTestSteps(content).steps.map(({ text }) => text);
+  expect(texts('1. Open the page 2. Enter 12. May 3. Click Save')).toEqual(['Open the page', 'Enter 12. May', 'Click Save']);
+  expect(texts('1. Choose option 2. Then save')).toEqual(['Choose option 2. Then save']);
+  expect(texts('1. Compare 1. and 2. and 3. entries\n2. Save')).toEqual(['Compare 1. and 2. and 3. entries', 'Save']);
+});

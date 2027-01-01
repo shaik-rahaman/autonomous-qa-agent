@@ -296,3 +296,60 @@ it('from run to healing, approval and pull request, each step carries the name o
   github.pulls = [];
   expect((await (await as('rita')).post('/api/github/preview', { issueKeys: [KEY] })).data.items[0].problem).toMatch(/changed outside the app/);
 });
+
+describe('the script library', () => {
+  const code = `import { test, expect } from "@playwright/test";\n\ntest("${KEY}: Log in", async ({ page }) => {\n  await page.goto("./");\n  await expect(page.getByText("Home")).toBeVisible();\n});\n`;
+  const dir = path.join(resolvePwAiAgentsGeneratedDir(path.join(__dirname, '../auth')), 'scripts');
+
+  it('lists scripts with what they need before publishing, to everyone signed in', async () => {
+    FileManager.saveCheckedTest(KEY, code, 'Feature: Log in');
+    const { data } = await (await as('rita')).get('/api/scripts');
+    expect(data.scripts.find(({ key }: any) => key === KEY)).toMatchObject({ summary: 'Log in', isEdited: false, publishing: { canPublish: false, problem: expect.stringMatching(/has not been run/) } });
+  });
+
+  it('saves an edit with a backup, and refuses an outdated one', async () => {
+    FileManager.saveCheckedTest(KEY, code, 'Feature: Log in');
+    const http = await as('quinn');
+    const { data } = await http.get(`/api/scripts/${KEY}`);
+    const edited = data.code.replace('"Home"', '"Welcome"');
+    const saved = await http.post(`/api/scripts/${KEY}`, { code: edited, gherkin: data.gherkin, version: data.editVersion });
+    expect(saved.status).toBe(200);
+    expect(saved.data).toMatchObject({ isEdited: true, backups: [expect.stringMatching(/\.bak$/)] });
+    expect(fs.readFileSync(path.join(dir, saved.data.backups[0]), 'utf-8')).toBe(data.code);
+    expect(FileManager.readScript(`${KEY}.spec.ts`)).toBe(edited);
+    expect((await http.post(`/api/scripts/${KEY}`, { code, gherkin: '', version: data.editVersion })).status).toBe(409);
+    expect(actions()).toContain('quinn edit-script');
+  });
+
+  it('refuses code that reaches beyond the page, credentials, and people who may not run tests', async () => {
+    process.env.STAGE_TEST_DATA_PASSWORD = 'hunter2222';
+    FileManager.saveCheckedTest(KEY, code, '');
+    const http = await as('quinn');
+    const { data } = await http.get(`/api/scripts/${KEY}`);
+    const save = (body: string, from = http) => from.post(`/api/scripts/${KEY}`, { code: data.code.replace('await page.goto("./");', body), gherkin: '', version: data.editVersion });
+    expect((await save('console.log(process.env);')).data.problems[0]).toMatch(/"process" is not allowed/);
+    const secret = await save('await page.goto("./"); await page.getByText("hunter2222").click();');
+    expect([secret.status, JSON.stringify(secret.data).includes('hunter2222')]).toEqual([422, false]);
+    expect((await save('await page.title();', await as('rita'))).status).toBe(403);
+    expect(FileManager.readScript(`${KEY}.spec.ts`)).toBe(data.code);
+  });
+});
+
+it('lists scripts of the repository, and runs them by path only', async () => {
+  github.push('main', { 'pw-ai-agents/tests/ui/a.spec.ts': 'test("A", async ({ page }) => { await page.goto("./"); });' });
+  const http = await as('quinn');
+  expect((await http.get('/api/repository/scripts')).data.scripts).toMatchObject([{ path: 'pw-ai-agents/tests/ui/a.spec.ts', titles: ['A'] }]);
+  for (const repositoryPaths of [['../../etc/passwd'], ['pw-ai-agents/tests/../../x.spec.ts'], 'x', [1]]) {
+    expect((await http.post('/api/jobs/execute', { repositoryPaths, environment: 'STAGE' })).status).toBe(400);
+  }
+  expect((await http.post('/api/jobs/execute', { environment: 'STAGE' })).status).toBe(400);
+  expect(github.writes).toEqual([]);
+});
+
+it('shows settings to administrators only, and never a secret', async () => {
+  Object.assign(process.env, { JIRA_URL: 'https://jira.test', JIRA_USERNAME: 'person@jira.test', JIRA_API_TOKEN: 'jira-secret', GROQ_API_KEY: 'groq-secret', STAGE_TEST_DATA_PASSWORD: 'data-secret' });
+  expect((await (await as('quinn')).get('/api/settings')).status).toBe(403);
+  const { data } = await (await as('ada')).get('/api/settings');
+  expect(data).toMatchObject({ jira: { url: 'https://jira.test', isConfigured: true }, environments: [{ name: 'STAGE', testData: expect.arrayContaining(['PASSWORD']) }, { name: 'UAT' }] });
+  expect(JSON.stringify(data)).not.toMatch(/secret|person@/);
+});

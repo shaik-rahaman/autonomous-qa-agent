@@ -31,6 +31,12 @@ export interface TestCaseSummary {
   status?: string;
   priority?: string;
   modules: string[];
+  /** Such as "Story" or "Bug" */
+  type?: string;
+  description: string;
+  /** Steps and expected results found in the issue. Without an action there is nothing to automate */
+  stepCount: number;
+  isReady: boolean;
 }
 
 export interface TestCaseDetails {

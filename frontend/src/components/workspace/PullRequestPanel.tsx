@@ -1,8 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
 import { Publication, useGitHub } from '@/hooks/useGitHub';
-import { useCan } from '@/hooks/useSession';
-import { useWorkspace } from '@/hooks/useWorkspace';
 import { Outcome, OUTCOME } from '@/utils/outcome';
 import { PullRequestView } from './PullRequestView';
 import { ACTOR } from './ReviewView';
@@ -71,14 +69,11 @@ export const AccessCheck = ({ repository, access, isChecking, onCheck }: { repos
   </div>
 );
 
-/** Publishes tested scripts as a pull request, and lists those created so far. */
-export const PullRequestPanel = () => {
-  const selected = useWorkspace((state) => state.selected);
-  const { status, publications, preview, excluded, isLoading, isPublishing, error, access, isCheckingAccess, load, checkAccess, open, toggle, publish, close } = useGitHub();
-  const canPublish = useCan('publish');
+/** The preview and confirmation of a pull request. Open while there is a preview. */
+export const PullRequestDialog = () => {
+  const { preview, excluded, isLoading, isPublishing, error, toggle, publish, close } = useGitHub();
   const dialog = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => void load(), [load]);
   useEffect(() => {
     if (preview && !dialog.current?.open) dialog.current?.showModal();
     if (!preview) dialog.current?.close();
@@ -89,33 +84,7 @@ export const PullRequestPanel = () => {
     if (created?.pullRequest) toast.success(`Pull request #${created.pullRequest.number} was created`);
   };
 
-  if ((selected.length === 0 || !canPublish) && publications.length === 0) return null;
-
   return (
-    <>
-      <div className="flex flex-col gap-2 border-t border-gray-700 pt-4 text-sm text-gray-300">
-        {canPublish && selected.length > 0 && (
-          <button
-            onClick={() => open(selected)}
-            disabled={!status?.isReady || isLoading || isPublishing}
-            className="rounded-xl bg-blue-600 px-4 py-2.5 font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-400"
-          >
-            {isLoading && !preview ? 'Checking…' : `Preview pull request with ${selected.length} ${selected.length === 1 ? 'test' : 'tests'}`}
-          </button>
-        )}
-        {canPublish && status?.problem && <p className="break-words text-xs text-yellow-400">{status.problem}</p>}
-        {canPublish && status?.isReady && <AccessCheck repository={status.repository} access={access} isChecking={isCheckingAccess} onCheck={checkAccess} />}
-        {error && !preview && <p role="alert" className="break-words text-red-300">{error}</p>}
-        {publications.length > 0 && (
-          <details>
-            <summary className="cursor-pointer font-bold text-white">Pull requests ({publications.length})</summary>
-            <ul className="mt-1 max-h-72 divide-y divide-gray-700 overflow-y-auto">
-              {publications.map((publication) => <PublicationEntry key={publication.id} publication={publication} />)}
-            </ul>
-          </details>
-        )}
-      </div>
-
       <dialog
         ref={dialog}
         // Escape must not hide a pull request that is being created
@@ -137,6 +106,5 @@ export const PullRequestPanel = () => {
           />
         )}
       </dialog>
-    </>
   );
 };

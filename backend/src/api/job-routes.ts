@@ -8,6 +8,7 @@ import { Environment, getEnvironment, isEnvironmentName, listEnvironments, toRel
 import { hasReport } from '../execution/run-artifacts';
 import { ExecutionItem, ExecutionJob, ExecutionJobs, RunRecord } from '../jobs/execution-jobs';
 import { GenerationItem, GenerationJob, GenerationJobs } from '../jobs/generation-jobs';
+import { RepositoryScripts, SCRIPT_PATH } from '../github/repository-scripts';
 import { JiraProvider } from '../providers/jira.provider';
 import { getOutcome } from '../review/outcome';
 import { ReviewService } from '../review/review.service';
@@ -17,7 +18,7 @@ import { resolveRepoRootFrom } from '../utils/repo-utils';
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
 const MAX_TEST_CASES = 500;
-const LISTED_JOBS = 50;
+const LISTED_JOBS = 200;
 
 type Job = GenerationJob | ExecutionJob;
 
@@ -51,7 +52,7 @@ function toExecutionItem(item: ExecutionItem, reviews: ReviewService) {
 function toProgress(job: Job, reviews: ReviewService) {
   const jira = process.env.JIRA_URL?.replace(/\/+$/, '');
   const items = job.type === 'generate' ? job.items.map(toGenerationItem) : job.items.map((item) => toExecutionItem(item, reviews));
-  return { ...job, items: items.map((item) => ({ ...item, jiraUrl: jira && `${jira}/browse/${item.key}` })) };
+  return { ...job, items: items.map((item) => ({ ...item, jiraUrl: jira && ISSUE_KEY.test(item.key) ? `${jira}/browse/${item.key}` : undefined })) };
 }
 
 function toSummary({ id, type, actor, unverified, createdAt, finishedAt, status, environment, items }: StoredJob, reviews: ReviewService) {
@@ -86,10 +87,10 @@ function readEnvironment(value: unknown): Environment | { problem: string; baseU
   return isEnvironmentName(value) ? getEnvironment(value) : { problem: 'environment must be STAGE or UAT' };
 }
 
-export function createJobRouter(store = new JobStore(), reviews = new ReviewService()): Router {
+export function createJobRouter(store = new JobStore(), reviews = new ReviewService(), repository?: RepositoryScripts): Router {
   const router = Router();
   const generation = new GenerationJobs(new JiraProvider(), store);
-  const execution = new ExecutionJobs(store, reviews);
+  const execution = new ExecutionJobs(store, reviews, repository);
   const find = (id: string) => store.get(id) as Job | undefined;
 
   /** GET /environments - names and addresses, never test data */
@@ -113,14 +114,19 @@ export function createJobRouter(store = new JobStore(), reviews = new ReviewServ
     res.status(202).json(toProgress(generation.start(getActor(res), issueKeys, url, environment as Environment), reviews));
   });
 
-  /** POST /jobs/execute { issueKeys, environment } */
+  /** POST /jobs/execute { issueKeys, repositoryPaths, environment } - at least one of the two lists */
   router.post('/jobs/execute', (req: Request, res: Response) => {
-    const { issueKeys, environment: name } = req.body || {};
-    const problem = findKeysProblem(issueKeys);
+    const { issueKeys = [], repositoryPaths = [], environment: name } = req.body || {};
+    const hasPaths = Array.isArray(repositoryPaths) && repositoryPaths.length > 0;
+    const isPath = (value: unknown) => typeof value === 'string' && SCRIPT_PATH.test(value) && !value.includes('..');
+    const problem =
+      (hasPaths && issueKeys.length === 0 ? undefined : findKeysProblem(issueKeys)) ||
+      (!Array.isArray(repositoryPaths) || !repositoryPaths.every(isPath) ? 'repositoryPaths must be a list of test scripts in the repository' : undefined) ||
+      (issueKeys.length + repositoryPaths.length > MAX_TEST_CASES ? `At most ${MAX_TEST_CASES} scripts can be run at once` : undefined);
     if (problem) return res.status(400).json({ error: problem });
     const environment = readEnvironment(name);
     if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
-    res.status(202).json(toProgress(execution.start(getActor(res), issueKeys, environment as Environment), reviews));
+    res.status(202).json(toProgress(execution.start(getActor(res), issueKeys, environment as Environment, repositoryPaths), reviews));
   });
 
   /** GET /jobs?issueKey=GEN-1 - newest first */

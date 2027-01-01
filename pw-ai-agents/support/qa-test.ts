@@ -28,6 +28,21 @@ export const test = base.extend<{ recordFailurePage: void }>({
           const query = 'input, textarea, button, select, a[href], [role="button"], [role="link"], [role="menuitem"], [data-testid]';
           const quote = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
+          // Many pages put a label next to its field without connecting the two
+          const findNearLabel = (el: HTMLElement): { text: string; selector: string } | undefined => {
+            const fields = 'input, select, textarea';
+            if (!el.matches(fields) || ['checkbox', 'radio', 'submit', 'button'].includes((el as HTMLInputElement).type)) return undefined;
+            const tag = el.tagName.toLowerCase();
+            for (let box = el.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
+              if (box.querySelectorAll(fields).length > 1) return undefined;
+              const text = box.querySelector('label')?.textContent?.trim() || '';
+              const className = Array.from(box.classList).find((name) => /^[A-Za-z][\w-]*$/.test(name));
+              if (!text || text.length > 60 || !className) continue;
+              const same = Array.from(document.querySelectorAll(`.${className}`)).filter((other) => other.textContent?.toLowerCase().includes(text.toLowerCase()) && other.querySelector(tag));
+              if (same.length === 1) return { text, selector: `.${className}:has-text("${quote(text)}") ${tag}` };
+            }
+            return undefined;
+          };
           return Array.from(document.querySelectorAll<HTMLElement>(query))
             .filter((el) => el.getClientRects().length > 0)
             .slice(0, 200)
@@ -43,13 +58,18 @@ export const test = base.extend<{ recordFailurePage: void }>({
               else if (attr('aria-label')) selector = `[aria-label="${quote(attr('aria-label'))}"]`;
               else if (classes.length > 0) selector = classes.map((c) => `.${CSS.escape(c)}`).join('');
 
+              const near = document.querySelectorAll(selector).length === 1 ? undefined : findNearLabel(el);
+              if (near) selector = near.selector;
+
               return {
                 selector,
                 tag,
                 role: attr('role') || tag,
                 type: attr('type') || null,
-                name: (el.textContent?.trim() || attr('placeholder') || attr('name') || attr('aria-label') || tag).slice(0, 100),
+                name: (near?.text || el.textContent?.trim() || attr('placeholder') || attr('name') || attr('aria-label') || tag).slice(0, 100),
                 placeholder: attr('placeholder') || null,
+                label: Array.from((el as HTMLInputElement).labels || []).map((label) => label.textContent?.trim()).join(' ').trim().slice(0, 100) || attr('aria-label') || null,
+                testId: attr('data-testid') || null,
                 id: el.id || null,
                 attributes: {
                   name: attr('name'),

@@ -3,7 +3,7 @@ export function getApplicationField(): string | undefined {
   return process.env.JIRA_APPLICATION_FIELD?.trim() || undefined;
 }
 
-/** JQL that tells test cases apart from other issues. */
-export function getTestCaseJql(): string {
-  return process.env.JIRA_TEST_CASE_JQL?.trim() || 'labels = "test-case"';
+/** JQL that limits which issues are listed. Unset lists every issue, and the test steps in each one show whether it is a test case. */
+export function getTestCaseJql(): string | undefined {
+  return process.env.JIRA_TEST_CASE_JQL?.trim() || undefined;
 }
