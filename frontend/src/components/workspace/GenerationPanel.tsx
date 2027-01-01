@@ -103,6 +103,11 @@ export const GenerationPanel = () => {
                   )}
                 </div>
                 {item.error && <p className="mt-1 text-xs text-red-300 break-words">{item.error}</p>}
+                {!!item.backups?.length && (
+                  <p className="mt-1 text-xs text-yellow-400 break-words">
+                    This test case had manual edits. Your version was kept as {item.backups.join(', ')}
+                  </p>
+                )}
                 {!!item.unconfirmedSteps?.length && (
                   <p className="mt-1 text-xs text-yellow-400">
                     Check {item.unconfirmedSteps.length === 1 ? 'step' : 'steps'} {item.unconfirmedSteps.join(', ')}: uses elements not found on the start page

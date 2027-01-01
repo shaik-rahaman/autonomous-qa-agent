@@ -23,6 +23,7 @@ function toProgress({ items, ...job }: GenerationJob) {
       stepCount: result?.stepCount,
       testData: result?.testData,
       unconfirmedSteps: result?.unconfirmedSteps,
+      backups: result?.backups,
     })),
   };
 }

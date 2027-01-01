@@ -9,6 +9,7 @@ export interface GenerationItem {
   stepCount?: number;
   testData?: string[];
   unconfirmedSteps?: number[];
+  backups?: string[];
 }
 
 export interface GenerationJob {

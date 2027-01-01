@@ -11,7 +11,11 @@ const KEYS = ['ZZTEST-1', 'ZZTEST-2', 'ZZTEST-3'];
 const generated = resolvePwAiAgentsGeneratedDir(path.join(__dirname, '..'));
 const script = (key: string) => path.join(generated, 'scripts', `${key}.spec.ts`);
 const removeFiles = () =>
-  KEYS.forEach((key) => [script(key), path.join(generated, 'gherkin', `${key}.feature`)].forEach((file) => fs.rmSync(file, { force: true })));
+  ['scripts', 'gherkin'].forEach((folder) =>
+    fs.readdirSync(path.join(generated, folder))
+      .filter((file) => file.startsWith('ZZTEST-'))
+      .forEach((file) => fs.rmSync(path.join(generated, folder, file)))
+  );
 
 const good = `### 1\nawait page.goto("${url}");\n### 2\nawait expect(page.getByText("Home")).toBeVisible();`;
 const provider = {
@@ -54,6 +58,27 @@ it('tries again with the reasons, and carries on after a failure without saving 
   expect(JSON.stringify(llm.mock.calls[1][0].messages)).toContain('must open');
   expect(job.items[1].error).toMatch(/rejected.*must open/);
   expect(fs.existsSync(script(KEYS[1]))).toBe(false);
+});
+
+it('backs up a file that was edited, and only then', async () => {
+  const jobs = new GenerationJobs(provider);
+  const generate = async () => {
+    const job = jobs.start([KEYS[0]], url);
+    await finish(job);
+    return job.items[0].result!.backups;
+  };
+  expect(await generate()).toEqual([]);
+  expect(await generate()).toEqual([]);
+
+  const edited = fs.readFileSync(script(KEYS[0]), 'utf-8').replace('"Home"', '"My edit"');
+  fs.writeFileSync(script(KEYS[0]), edited);
+  const backups = await generate();
+  expect(backups).toEqual([expect.stringMatching(/^ZZTEST-1\.spec\.ts\..+\.bak$/)]);
+  expect(fs.readFileSync(path.join(generated, 'scripts', backups[0]), 'utf-8')).toBe(edited);
+  expect(fs.readFileSync(script(KEYS[0]), 'utf-8')).not.toContain('My edit');
+
+  fs.writeFileSync(script(KEYS[0]), 'written by hand');
+  expect(await generate()).toHaveLength(1);
 });
 
 it('generates nothing when the page cannot be read', async () => {

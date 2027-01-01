@@ -63,7 +63,7 @@ Each run writes its report, results and failure page to `pw-ai-agents/runs/<exec
 2. `MCPClient` reads the start page once per job. If it cannot be read, nothing is generated.
 3. The LLM writes only the code inside each step. `buildSpec` writes the rest: one `test.step` per Jira step, titled with Jira's wording.
 4. `buildSpec` rejects the script if a step has no code, an expected result is not checked, a typed value is not in Jira, a failure could be hidden, or it does not compile against `pw-ai-agents`. The LLM gets one more attempt with the reasons.
-5. Only an accepted script is saved, as `<issue key>.spec.ts`, with a `.feature` file built directly from the Jira steps.
+5. Only an accepted script is saved, as `<issue key>.spec.ts`, with a `.feature` file built directly from the Jira steps. Each file ends with a checksum. If an existing file was edited since it was generated, it is first copied to a `.bak` file beside it, and the UI says so.
 
 - **Test data:** a value Jira does not state, such as a password, becomes `testData("PASSWORD")`. It is read from `TEST_DATA_PASSWORD` in `backend/.env` when the script runs.
 - **Later pages:** only the start page is inspected. Steps that use elements not found there are listed for a person to check.
@@ -135,8 +135,7 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 
 | Area | Limitation |
 |---|---|
-| Generation jobs | Progress is held in memory and is lost when the backend restarts. Saved scripts remain |
-| Generation jobs | Generating a test case again overwrites its script, including manual edits |
+| Generation jobs | Progress is held in memory and is lost when the backend restarts. Saved scripts remain. Job history is planned for Phase 4 |
 | Generation jobs | An accepted script compiles and covers every step, but only running it proves that its selectors work |
 | Healing | An assertion failure can also be healed, which can hide a real defect. Planned for Phase 5 |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
@@ -237,8 +236,8 @@ No existing folder is moved or renamed.
 | 0 (done) | Discovery and this document |
 | 1 (done) | Foundation: fix the known limitations that block later phases; add CI |
 | 2 (done) | Jira provider and Project → Application → Module → Test case selection |
-| 3 (in review) | Bulk generation from Jira test cases. STAGE/UAT environments and the run store are not built yet |
-| 4 | Individual and bulk execution, with progress, cancel and retry |
+| 3 (in review) | Bulk generation from Jira test cases |
+| 4 | STAGE/UAT environment selection and job history (the run store), both moved here from Phase 3. Individual and bulk execution, with progress, cancel and retry |
 | 5 | Healing classification, diffs and human review |
 | 6 | GitHub branch, commit and pull request |
 | 7 | Readiness for multiple users: authentication, roles and audit history |

@@ -15,6 +15,8 @@ export interface GeneratedTestCase {
   stepCount: number;
   testData: string[];
   unconfirmedSteps: number[];
+  /** Copies of files that had been edited since they were generated */
+  backups: string[];
 }
 
 const ATTEMPTS = 2;
@@ -41,15 +43,16 @@ export async function generateTestCase(
     const spec = buildSpec({ key, summary, notes, url, steps, elements: page.elements, blocks: readStepCode(answer) });
     if (spec.problems.length === 0) {
       const gherkin = buildGherkin(key, summary, steps);
-      const fileName = FileManager.saveCheckedTest(key, spec.code, gherkin);
+      const { fileName, code, backups } = FileManager.saveCheckedTest(key, spec.code, gherkin);
       return {
         summary,
         fileName,
         gherkin,
-        code: spec.code,
+        code,
         stepCount: steps.length,
         testData: spec.testData,
         unconfirmedSteps: spec.unconfirmedSteps,
+        backups,
       };
     }
     logger.warn(`${key}: attempt ${attempt} rejected`, spec.problems);
