@@ -1,0 +1,115 @@
+import { create } from 'zustand';
+import { apiService } from '@/utils/api-client';
+
+export type ExecutionStatus = 'queued' | 'running' | 'passed' | 'failed' | 'cancelled';
+
+export interface RunRecord {
+  runId: string;
+  status: 'passed' | 'failed';
+  failure?: { category: 'locator' | 'assertion' | 'application' | 'script' | 'unknown'; message: string };
+  /** Unset when the report is no longer kept */
+  reportUrl?: string;
+}
+
+export interface ExecutionItem {
+  key: string;
+  status: ExecutionStatus;
+  summary?: string;
+  jiraUrl?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  /** Why nothing was run */
+  error?: string;
+  original?: RunRecord;
+  healed?: RunRecord & { originalSelector: string; newSelector: string };
+}
+
+export interface ExecutionJob {
+  id: string;
+  type: 'execute';
+  environment: string;
+  baseUrl: string;
+  createdAt: string;
+  finishedAt?: string;
+  status: 'running' | 'completed' | 'cancelled' | 'interrupted';
+  items: ExecutionItem[];
+}
+
+interface ExecutionState {
+  job: ExecutionJob | null;
+  isStarting: boolean;
+  error: string | null;
+  start: (issueKeys: string[], environment: string) => Promise<void>;
+  retryUnfinished: () => Promise<void>;
+  cancel: () => Promise<void>;
+  refresh: () => Promise<void>;
+  open: (id: string) => Promise<void>;
+}
+
+const POLL_MS = 1500;
+
+export const isExecuting = (job: ExecutionJob | null) => !!job && !job.finishedAt;
+
+/** Healed tests are counted apart, because a person still has to check them. */
+export function summarize(items: ExecutionItem[]) {
+  const count = (status: ExecutionStatus) => items.filter((item) => item.status === status).length;
+  const healed = items.filter((item) => item.healed?.status === 'passed').length;
+  return {
+    total: items.length,
+    passed: count('passed') - healed,
+    healed,
+    failed: count('failed'),
+    cancelled: count('cancelled'),
+    waiting: count('queued') + count('running'),
+  };
+}
+
+export const useExecution = create<ExecutionState>((set, get) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Only the newest request may change what is shown
+  let latest = 0;
+
+  const request = async (send: () => Promise<ExecutionJob>) => {
+    const current = ++latest;
+    clearTimeout(timer);
+    try {
+      const job = await send();
+      if (current !== latest) return;
+      set({ job, error: null });
+      if (isExecuting(job)) timer = setTimeout(() => void get().refresh(), POLL_MS);
+    } catch (error) {
+      if (current === latest) set({ error: error instanceof Error ? error.message : 'The request failed' });
+    }
+  };
+  const read = (id: string) => request(() => apiService.get<ExecutionJob>(`/jobs/${id}`));
+
+  return {
+    job: null,
+    isStarting: false,
+    error: null,
+
+    start: async (issueKeys, environment) => {
+      set({ isStarting: true, error: null });
+      await request(() => apiService.post<ExecutionJob>('/jobs/execute', { issueKeys, environment }));
+      set({ isStarting: false });
+    },
+
+    retryUnfinished: async () => {
+      const { job, start } = get();
+      const keys = job?.items.filter(({ status }) => status === 'failed' || status === 'cancelled').map(({ key }) => key) || [];
+      if (job && keys.length) await start(keys, job.environment);
+    },
+
+    cancel: async () => {
+      const { job } = get();
+      if (job) await request(() => apiService.post<ExecutionJob>(`/jobs/${job.id}/cancel`, {}));
+    },
+
+    refresh: async () => {
+      const { job } = get();
+      if (job) await read(job.id);
+    },
+
+    open: read,
+  };
+});

@@ -1,14 +1,17 @@
 import axios from 'axios';
 import express from 'express';
+import fs from 'fs';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
+import path from 'path';
 import jiraRoutes from '../jira-routes';
-import jobRoutes from '../job-routes';
+import { createJobRouter } from '../job-routes';
 import routes from '../routes';
 import { AgentExecutor } from '../../agent/executor';
 import { JiraApiError, JiraClient } from '../../jira/jira.client';
 import { runWithLangChain } from '../../orchestrator/langchain.orchestrator';
 import { MCPClient } from '../../mcp/client';
+import { scriptExecutor } from '../../services/script-executor';
 import { FileManager } from '../../utils/file-manager';
 
 jest.mock('../../orchestrator/langchain.orchestrator', () => ({ runWithLangChain: jest.fn() }));
@@ -17,7 +20,7 @@ let server: Server;
 const http = axios.create({ validateStatus: () => true });
 
 beforeAll(async () => {
-  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes).use('/api', jobRoutes);
+  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes).use('/api', createJobRouter());
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
@@ -97,12 +100,71 @@ describe('generation jobs', () => {
     expect(started.status).toBe(202);
     let job = started.data;
     while (job.status === 'running') job = (await http.get(`/jobs/${job.id}`)).data;
-    expect(job.items).toEqual([{ key: 'GEN-1', status: 'failed', error: expect.stringContaining('unreachable') }]);
+    expect(job.items).toEqual([expect.objectContaining({ key: 'GEN-1', status: 'failed', error: expect.stringContaining('unreachable') })]);
     expect((await http.get(`/jobs/${job.id}/scripts/GEN-1`)).status).toBe(404);
   });
 
   it('returns 404 for an unknown job', async () => {
     expect((await http.get('/jobs/nope')).status).toBe(404);
     expect((await http.post('/jobs/nope/cancel')).status).toBe(404);
+  });
+});
+
+describe('environments and execution jobs', () => {
+  const before = { ...process.env };
+  beforeEach(() => {
+    Object.assign(process.env, { STAGE_BASE_URL: 'https://stage.test', STAGE_TEST_DATA_PASSWORD: 'hunter22', JIRA_URL: 'https://jira.test/' });
+    delete process.env.UAT_BASE_URL;
+  });
+  afterEach(() => {
+    process.env = { ...before };
+  });
+
+  it('lists environments without test data', async () => {
+    const { data } = await http.get('/environments');
+    expect(data.environments).toEqual([{ name: 'STAGE', baseUrl: 'https://stage.test/' }, { name: 'UAT', problem: expect.stringContaining('UAT_BASE_URL') }]);
+    expect(JSON.stringify(data)).not.toContain('hunter22');
+  });
+
+  it.each([
+    [{ environment: 'STAGE' }, 'issueKeys'],
+    [{ issueKeys: ['GEN-1'] }, 'STAGE or UAT'],
+    [{ issueKeys: ['GEN-1'], environment: 'PROD' }, 'STAGE or UAT'],
+    [{ issueKeys: ['GEN-1'], environment: 'UAT' }, 'UAT_BASE_URL'],
+  ])('POST /jobs/execute rejects %j', async (body, reason) => {
+    const response = await http.post('/jobs/execute', body);
+    expect(response.status).toBe(400);
+    expect(response.data.error).toContain(reason);
+  });
+
+  it('refuses to generate for an environment from a page outside it', async () => {
+    const response = await http.post('/jobs/generate', { issueKeys: ['GEN-1'], url: 'https://other.test/', environment: 'STAGE' });
+    expect(response.status).toBe(400);
+    expect(response.data.error).toContain('not in STAGE');
+  });
+
+  it('runs in the background and keeps the job in the history of its test case', async () => {
+    const started = await http.post('/jobs/execute', { issueKeys: ['ZZNONE-1'], environment: 'STAGE' });
+    expect(started.status).toBe(202);
+    let job = started.data;
+    while (!job.finishedAt) job = (await http.get(`/jobs/${job.id}`)).data;
+    expect(job.items[0]).toMatchObject({ key: 'ZZNONE-1', status: 'failed', error: expect.stringContaining('No script'), jiraUrl: 'https://jira.test/browse/ZZNONE-1' });
+    const { data } = await http.get('/jobs', { params: { issueKey: 'ZZNONE-1' } });
+    expect(data.jobs).toEqual([expect.objectContaining({ id: job.id, type: 'execute', environment: 'STAGE', total: 1, counts: { failed: 1 }, healed: 0 })]);
+    expect((await http.get('/jobs', { params: { issueKey: 'ZZNONE-2' } })).data.jobs).toEqual([]);
+  });
+
+  it('POST /execute does not run an environment script without an environment', async () => {
+    const file = path.join(scriptExecutor.getGeneratedScriptsDirectory(), 'zz-relative.spec.ts');
+    fs.writeFileSync(file, 'test("x", async ({ page }) => { await page.goto("./login"); });');
+    const run = jest.mocked(runWithLangChain).mockResolvedValue({ id: 'x', status: 'passed', errors: [] } as any);
+    try {
+      expect((await http.post('/execute', { fileName: 'zz-relative.spec.ts' })).status).toBe(400);
+      expect(run).not.toHaveBeenCalled();
+      expect((await http.post('/execute', { fileName: 'zz-relative.spec.ts', environment: 'STAGE' })).status).toBe(200);
+      expect(run.mock.calls[0][0].variables).toMatchObject({ BASE_URL: 'https://stage.test/' });
+    } finally {
+      fs.rmSync(file);
+    }
   });
 });

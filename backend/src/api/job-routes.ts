@@ -1,31 +1,55 @@
 /**
- * Background jobs for one or more test cases
+ * Background jobs for one or more test cases, and their history
  */
 import { Request, Response, Router } from 'express';
-import { GenerationJob, GenerationJobs } from '../jobs/generation-jobs';
+import path from 'path';
+import { Environment, getEnvironment, isEnvironmentName, listEnvironments, toRelativeUrl } from '../config/environments';
+import { hasReport } from '../execution/run-artifacts';
+import { ExecutionItem, ExecutionJob, ExecutionJobs, RunRecord } from '../jobs/execution-jobs';
+import { GenerationItem, GenerationJob, GenerationJobs } from '../jobs/generation-jobs';
 import { JiraProvider } from '../providers/jira.provider';
-
-const router = Router();
-const jobs = new GenerationJobs(new JiraProvider());
+import { JobStore, StoredJob } from '../store/job-store';
+import { FileManager } from '../utils/file-manager';
+import { resolveRepoRootFrom } from '../utils/repo-utils';
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
 const MAX_TEST_CASES = 500;
+const LISTED_JOBS = 50;
+
+type Job = GenerationJob | ExecutionJob;
+
+export const historyFolder = () => path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', 'jobs');
 
 /** Progress only. Scripts are fetched one at a time. */
-function toProgress({ items, ...job }: GenerationJob) {
+function toGenerationItem({ result, ...item }: GenerationItem) {
   return {
-    ...job,
-    items: items.map(({ key, status, error, result }) => ({
-      key,
-      status,
-      error,
-      fileName: result?.fileName,
-      stepCount: result?.stepCount,
-      testData: result?.testData,
-      unconfirmedSteps: result?.unconfirmedSteps,
-      backups: result?.backups,
-    })),
+    ...item,
+    summary: result?.summary,
+    fileName: result?.fileName,
+    stepCount: result?.stepCount,
+    testData: result?.testData,
+    unconfirmedSteps: result?.unconfirmedSteps,
+    backups: result?.backups,
   };
+}
+
+function toExecutionItem(item: ExecutionItem) {
+  const withReport = <T extends RunRecord>(run?: T) =>
+    run && { ...run, reportUrl: hasReport(run.runId) ? `/report/${run.runId}/` : undefined };
+  return { ...item, original: withReport(item.original), healed: withReport(item.healed) };
+}
+
+function toProgress(job: Job) {
+  const jira = process.env.JIRA_URL?.replace(/\/+$/, '');
+  const items = job.type === 'generate' ? job.items.map(toGenerationItem) : job.items.map(toExecutionItem);
+  return { ...job, items: items.map((item) => ({ ...item, jiraUrl: jira && `${jira}/browse/${item.key}` })) };
+}
+
+function toSummary({ id, type, createdAt, finishedAt, status, environment, items }: StoredJob) {
+  const counts: Record<string, number> = {};
+  for (const item of items) counts[item.status] = (counts[item.status] || 0) + 1;
+  const healed = items.filter((item) => (item as ExecutionItem).healed?.status === 'passed').length;
+  return { id, type, createdAt, finishedAt, status, environment, total: items.length, counts, healed, keys: items.map((item) => item.key) };
 }
 
 function isWebUrl(value: unknown): value is string {
@@ -36,46 +60,88 @@ function isWebUrl(value: unknown): value is string {
   }
 }
 
-/**
- * POST /jobs/generate { issueKeys, url }
- */
-router.post('/jobs/generate', (req: Request, res: Response) => {
-  const { issueKeys, url } = req.body || {};
+function findKeysProblem(issueKeys: unknown): string | undefined {
   if (!Array.isArray(issueKeys) || issueKeys.length === 0 || !issueKeys.every((key) => typeof key === 'string' && ISSUE_KEY.test(key))) {
-    return res.status(400).json({ error: 'issueKeys must be a list of Jira issue keys' });
+    return 'issueKeys must be a list of Jira issue keys';
   }
-  if (issueKeys.length > MAX_TEST_CASES) {
-    return res.status(400).json({ error: `At most ${MAX_TEST_CASES} test cases can be generated at once` });
-  }
-  if (!isWebUrl(url)) return res.status(400).json({ error: 'url must be a full http or https address' });
-  res.status(202).json(toProgress(jobs.start(issueKeys, url)));
-});
+  if (issueKeys.length > MAX_TEST_CASES) return `At most ${MAX_TEST_CASES} test cases can be handled at once`;
+  return undefined;
+}
 
-/**
- * GET /jobs/:id
- */
-router.get('/jobs/:id', (req: Request, res: Response) => {
-  const job = jobs.get(req.params.id);
-  if (!job) return res.status(404).json({ error: 'Job not found. Jobs are lost when the backend restarts' });
-  res.json(toProgress(job));
-});
+function readEnvironment(value: unknown): Environment | { problem: string; baseUrl?: undefined } {
+  return isEnvironmentName(value) ? getEnvironment(value) : { problem: 'environment must be STAGE or UAT' };
+}
 
-/**
- * POST /jobs/:id/cancel
- */
-router.post('/jobs/:id/cancel', (req: Request, res: Response) => {
-  const job = jobs.cancel(req.params.id);
-  if (!job) return res.status(404).json({ error: 'Job not found' });
-  res.json(toProgress(job));
-});
+/** Without a history folder, jobs are kept in memory only. */
+export function createJobRouter(folder?: string): Router {
+  const router = Router();
+  const store = new JobStore(folder);
+  const generation = new GenerationJobs(new JiraProvider(), store);
+  const execution = new ExecutionJobs(store);
+  const find = (id: string) => store.get(id) as Job | undefined;
 
-/**
- * GET /jobs/:id/scripts/:key
- */
-router.get('/jobs/:id/scripts/:key', (req: Request, res: Response) => {
-  const result = jobs.get(req.params.id)?.items.find((item) => item.key === req.params.key)?.result;
-  if (!result) return res.status(404).json({ error: 'Script not found' });
-  res.json({ fileName: result.fileName, code: result.code, gherkin: result.gherkin });
-});
+  /** GET /environments - names and addresses, never test data */
+  router.get('/environments', (_req: Request, res: Response) => {
+    res.json({ environments: listEnvironments() });
+  });
 
-export default router;
+  /** POST /jobs/generate { issueKeys, url, environment? } */
+  router.post('/jobs/generate', (req: Request, res: Response) => {
+    const { issueKeys, url, environment: name } = req.body || {};
+    const problem = findKeysProblem(issueKeys);
+    if (problem) return res.status(400).json({ error: problem });
+    if (!isWebUrl(url)) return res.status(400).json({ error: 'url must be a full http or https address' });
+
+    if (!name) return res.status(202).json(toProgress(generation.start(issueKeys, url)));
+    const environment = readEnvironment(name);
+    if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
+    if (toRelativeUrl(url, environment.baseUrl) === undefined) {
+      return res.status(400).json({ error: `The start page is not in ${name}. It must begin with ${environment.baseUrl}` });
+    }
+    res.status(202).json(toProgress(generation.start(issueKeys, url, environment as Environment)));
+  });
+
+  /** POST /jobs/execute { issueKeys, environment } */
+  router.post('/jobs/execute', (req: Request, res: Response) => {
+    const { issueKeys, environment: name } = req.body || {};
+    const problem = findKeysProblem(issueKeys);
+    if (problem) return res.status(400).json({ error: problem });
+    const environment = readEnvironment(name);
+    if (!environment.baseUrl) return res.status(400).json({ error: (environment as Environment).problem });
+    res.status(202).json(toProgress(execution.start(issueKeys, environment as Environment)));
+  });
+
+  /** GET /jobs?issueKey=GEN-1 - newest first */
+  router.get('/jobs', (req: Request, res: Response) => {
+    const { issueKey } = req.query;
+    const jobs = store.list().filter((job) => !issueKey || job.items.some((item) => item.key === issueKey));
+    res.json({ jobs: jobs.slice(0, LISTED_JOBS).map(toSummary) });
+  });
+
+  /** GET /jobs/:id */
+  router.get('/jobs/:id', (req: Request, res: Response) => {
+    const job = find(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    res.json(toProgress(job));
+  });
+
+  /** POST /jobs/:id/cancel */
+  router.post('/jobs/:id/cancel', (req: Request, res: Response) => {
+    const job = find(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    if (job.type === 'generate') generation.cancel(job);
+    else execution.cancel(job);
+    res.json(toProgress(job));
+  });
+
+  /** GET /jobs/:id/scripts/:key - the files as they are now */
+  router.get('/jobs/:id/scripts/:key', (req: Request, res: Response) => {
+    const job = find(req.params.id);
+    const item = job?.type === 'generate' ? job.items.find(({ key }) => key === req.params.key) : undefined;
+    const saved = item?.result && FileManager.readCheckedTest(item.key);
+    if (!saved) return res.status(404).json({ error: 'Script not found' });
+    res.json(saved);
+  });
+
+  return router;
+}

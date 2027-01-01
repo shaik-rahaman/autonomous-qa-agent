@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
+import { useEnvironments } from '@/hooks/useEnvironments';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { apiService } from '@/utils/api-client';
 import { MCPStatusIndicator } from '@/components/MCPStatusIndicator';
@@ -240,6 +241,7 @@ export default function App() {
       const response = await apiService.executeTest({
         fileName: scriptFileName, // Use actual generated file name
         url: testUrl.trim() || undefined,
+        environment: useEnvironments.getState().selected || undefined,
       });
 
       setExecutionId(response.id);

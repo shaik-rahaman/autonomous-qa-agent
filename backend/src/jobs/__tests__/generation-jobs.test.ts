@@ -108,7 +108,7 @@ it('stops after the current test case when cancelled', async () => {
   const jobs = new GenerationJobs(provider);
   const job = jobs.start(KEYS, url);
   llm.mockImplementationOnce(async () => {
-    jobs.cancel(job.id);
+    jobs.cancel(job);
     return good;
   });
   expect(await finish(job)).toEqual(['generated', 'cancelled', 'cancelled']);

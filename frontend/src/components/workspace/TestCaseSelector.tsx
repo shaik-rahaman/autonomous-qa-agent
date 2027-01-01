@@ -3,7 +3,9 @@ import { toast } from 'react-hot-toast';
 import { useTestAgent } from '@/hooks/useTestAgent';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { apiService } from '@/utils/api-client';
+import { ExecutionJobPanel } from './ExecutionJobPanel';
 import { GenerationPanel } from './GenerationPanel';
+import { JobHistory } from './JobHistory';
 
 interface SelectProps {
   label: string;
@@ -164,6 +166,8 @@ export const TestCaseSelector = () => {
       )}
 
       <GenerationPanel />
+      <ExecutionJobPanel />
+      <JobHistory />
     </div>
   );
 };

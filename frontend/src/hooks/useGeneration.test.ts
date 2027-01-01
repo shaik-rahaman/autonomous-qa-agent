@@ -58,3 +58,13 @@ it('shows an error and stops when the job is lost', async () => {
   expect(state().error).toBe('Job not found');
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+it('retries in the same environment and reopens a job from the history', async () => {
+  const stored = { ...job('completed', 'failed'), environment: 'UAT' };
+  get.mockResolvedValue(stored);
+  post.mockResolvedValue(stored);
+  await state().open('j1');
+  expect(get).toHaveBeenCalledWith('/jobs/j1');
+  await state().retryFailed();
+  expect(post).toHaveBeenCalledWith('/jobs/generate', { issueKeys: ['GEN-1'], url: 'https://app.test', environment: 'UAT' });
+});

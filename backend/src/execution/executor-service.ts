@@ -17,6 +17,14 @@ import { createRunArtifacts, getRunArtifacts } from './run-artifacts';
 
 const execAsync = promisify(exec);
 
+/** Settings for one run. Applied to the first run and to a healed retry alike. */
+export interface RunSettings {
+  /** Changes to the environment variables of the test. Undefined removes a variable */
+  variables?: Record<string, string | undefined>;
+  /** Stops the run */
+  signal?: AbortSignal;
+}
+
 /**
  * Execution result structure
  */
@@ -88,7 +96,22 @@ function executeWithEarlyExit(
     // Passing `shell` here causes nested shells and can alter argument parsing.
     const spawnOptions = { ...(options || {}) } as any;
     if (spawnOptions.shell) delete spawnOptions.shell;
+    const signal: AbortSignal | undefined = spawnOptions.signal;
+    delete spawnOptions.signal;
     const process = spawn(command, args, spawnOptions);
+
+    // SIGINT lets Playwright close its browsers. SIGKILL follows if it does not stop.
+    let killTimer: NodeJS.Timeout | undefined;
+    const stop = () => {
+      process.kill('SIGINT');
+      killTimer = setTimeout(() => process.kill('SIGKILL'), 10000);
+    };
+    const release = () => {
+      clearTimeout(killTimer);
+      signal?.removeEventListener('abort', stop);
+    };
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
     let stdout = '';
     let stderr = '';
     let failureDetected = false;
@@ -141,6 +164,7 @@ function executeWithEarlyExit(
     }, earlyExitTimeout);
 
     process.on('close', (code) => {
+      release();
       clearTimeout(exitTimer);
       logger.info(`[PHASE-2A] Process exited with code ${code} (failure detected: ${failureDetected})`);
       try { logger.info('EXECUTE_TEST_EXIT_EVENT', { exitCode: code, failureDetected }); } catch(e){}
@@ -151,6 +175,7 @@ function executeWithEarlyExit(
     });
 
     process.on('error', (err) => {
+      release();
       clearTimeout(exitTimer);
       try { logger.info('EXECUTE_TEST_BEFORE_REJECT', { err: String(err) }); } catch(e){}
       reject(err);
@@ -270,7 +295,7 @@ export class ExecutorService {
   /**
    * Execute a test file using Playwright with Chrome browser
    */
-  async executeTest(testFile: string, options?: { overrideSelector?: string; failedLocator?: string }): Promise<ExecutionResult> {
+  async executeTest(testFile: string, options?: RunSettings & { overrideSelector?: string; failedLocator?: string }): Promise<ExecutionResult> {
     const executionId = this.generateId();
     const result: ExecutionResult = {
       id: executionId,
@@ -469,6 +494,7 @@ export class ExecutorService {
         const requestedHeadless = (process.env.HEADLESS || 'true').toString();
         let childEnv = { 
           ...process.env,
+          ...options?.variables,
           PWDEBUG: '0',        // Disable Playwright debug mode (cleaner output)
           HEADLESS: requestedHeadless,   // Honor caller preference; default 'true' (headless)
           DEBUG: '',           // Clear any debug flags that might hide browser
@@ -1053,6 +1079,7 @@ if (!unitPassed) {
           cwd: pwAiAgentsDir,
           maxBuffer: 50 * 1024 * 1024,
           env: childEnv,
+          signal: options?.signal,
         });
         try { logger.info('EXECUTE_TEST_AFTER_AWAIT', { exitCode: (result_output as any).exitCode || null }); } catch(e){}
 

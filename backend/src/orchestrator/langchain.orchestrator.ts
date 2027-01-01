@@ -7,9 +7,11 @@ import { ChatGroq } from "@langchain/groq";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import { logger } from "../utils/logger";
-import { executorService, ExecutionResult } from "../execution/executor-service";
+import { executorService, ExecutionResult, RunSettings } from "../execution/executor-service";
 import { healFailure, HealFailureInput } from "../agents/self-healing";
-import { readFailurePage } from "../execution/run-artifacts";
+import { classifyFailure, Failure } from "../execution/failure-classifier";
+import { readFailurePage, readRunReport } from "../execution/run-artifacts";
+import { isSelectorAsserted } from "../execution/spec-inspector";
 import { extractFailedLocator, isValidSelector, unescapeQuotes, withoutCodeFrame } from "../agents/self-healing/error-parser";
 import { fastPathHeal } from "../agents/self-healing/fast-path-healer";
 import { findSelectorFix, saveSelectorFix } from "../self-healing/selector-store";
@@ -18,7 +20,7 @@ import { DEFAULT_LLM_MODEL } from "../config/llm";
 import path from "path";
 import fs from "fs";
 
-export interface LangChainOrchestrationInput {
+export interface LangChainOrchestrationInput extends RunSettings {
   testFile: string;
   targetUrl?: string;
   projectRoot?: string;
@@ -27,6 +29,10 @@ export interface LangChainOrchestrationInput {
 export interface LangChainOrchestrationResult extends ExecutionResult {
   healed: boolean;
   reused: boolean;
+  /** Why this run failed */
+  failure?: Failure;
+  /** The run of the original script, when this is the run of a healed copy */
+  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string };
 }
 
 /**
@@ -226,7 +232,7 @@ function readStartUrl(testFile: string): string | undefined {
 export async function runWithLangChain(
   input: LangChainOrchestrationInput
 ): Promise<LangChainOrchestrationResult> {
-  const { testFile } = input;
+  const { testFile, variables, signal } = input;
   const targetUrl = input.targetUrl || readStartUrl(testFile) || "unknown";
 
   try {
@@ -278,7 +284,7 @@ Always follow this sequence:
 
     // Step 1: Run test for the first time (NO reuse of selectors on first run to avoid corrupted data)
     logger.info(`🧪 Step 1: Running test for first time...`);
-    result = await executorService.executeTest(testFile);
+    result = await executorService.executeTest(testFile, { variables, signal });
     logger.info(`[Agent Decision] run_test returned: status=${result.status}, passed=${result.status === "passed"}`);
 
     if (result.status === "passed") {
@@ -289,6 +295,14 @@ Always follow this sequence:
     // Step 2: Test failed or errored, CHECK FOR SYNTAX ERROR FIRST
     if (result && (result.status === "failed" || result.status === "error")) {
       logger.error(`❌ [LangChain] Test FAILED: ${result.status}`);
+
+      const failure = classifyFailure(readRunReport(result.id), result.errors);
+      const withoutHealing = { ...result, healed: false, reused: false, failure };
+      if (signal?.aborted) return withoutHealing;
+      if (!failure.canHeal) {
+        logger.warn(`⏭️  Not healed: ${failure.category} failure`);
+        return withoutHealing;
+      }
       
       const errorOutput = (result.stderr || result.stdout || "").substring(0, 500);
       logger.info(`🔍 Error output: ${errorOutput}`);
@@ -300,11 +314,7 @@ Always follow this sequence:
         logger.error(`📝 Syntax errors require generation fix, not healing`);
         
         // Return immediately without attempting healing
-        return {
-          ...result,
-          healed: false,
-          reused: false,
-        };
+        return withoutHealing;
       }
       
       // FIX 3-5: Use lastReachedLocator from execution instead of file read
@@ -344,11 +354,7 @@ Always follow this sequence:
           
           // TASK 4: Skip healing for navigation timeouts
           logger.info(`⏭️  Navigation timeout detected - skipping locator healing`);
-          return {
-            ...result,
-            healed: false,
-            reused: false,
-          };
+          return withoutHealing;
         }
         
         // PRIORITY 1: Playwright "waiting for locator('...')" pattern in stderr/stdout
@@ -406,20 +412,23 @@ Always follow this sequence:
           console.log(`[ORCHESTRATOR] Action: SKIP HEALING - not a locator failure`);
           console.log(`[ORCHESTRATOR] lastReachedLocator: ${(result as any).lastReachedLocator || 'N/A'}`);
           logger.warn(`No locator found - skipping healing`);
-          return {
-            ...result,
-            healed: false,
-            reused: false,
-          };
+          return withoutHealing;
         }
         
         console.log(`[ORCHESTRATOR] EXTRACTED_FAILED_LOCATOR: ${failedSelector}`);
+
+        // A healed copy replaces every use of the selector, so it would change that check as well
+        if (isSelectorAsserted(fs.readFileSync(scriptExecutor.resolveGeneratedTestPath(testFile), "utf-8"), failedSelector)) {
+          logger.warn(`⏭️  Not healed: a check in this test uses the same locator`);
+          const message = `${failure.message}\nNot healed, because a check in this test uses the same locator.`;
+          return { ...withoutHealing, failure: { ...failure, canHeal: false, message } };
+        }
         
         // Validate selector format
         if (!failedSelector || typeof failedSelector !== 'string' || failedSelector.length < 2) {
           logger.error('❌ Invalid selector format');
           console.error(`[ORCHESTRATOR] ❌ Selector validation failed: ${failedSelector}`);
-          return createResult(result, healed, reused);
+          return withoutHealing;
         }
         
         // FIX 6: Add detailed healing logs
@@ -519,7 +528,7 @@ Always follow this sequence:
         } catch (e) {
           /* ignore */
         }
-        return createResult(result, healed, reused);
+        return withoutHealing;
       }
 
       if (healData.fixed && healData.newSelector) {
@@ -554,8 +563,18 @@ Always follow this sequence:
         console.log(`[ORCHESTRATOR] HEALING SELECTOR: ${healData.newSelector}`);
         console.log(`[ORCHESTRATOR] ==========================================`);
         
+        if (signal?.aborted) return withoutHealing;
+        const original = {
+          id: result.id,
+          failure,
+          originalSelector: failedSelector,
+          newSelector: healData.newSelector,
+          strategy: healData.action || 'automatic_healing',
+        };
         const tRetryStart = Date.now();
         result = await executorService.executeTest(testFile, { 
+          variables,
+          signal,
           overrideSelector: healData.newSelector,
           failedLocator: failedSelector,  // Pass the actual failed locator
         });
@@ -583,6 +602,7 @@ Always follow this sequence:
             ...result,
             healed,
             reused,
+            original,
             healingDetails: {
               originalSelector: failedSelector,
               newSelector: healData.newSelector,
@@ -609,7 +629,10 @@ Always follow this sequence:
               const total = tNow - tHealStart;
               console.log(`[ORCHESTRATOR] METRICS HEALING_TOTAL_MS=${total} MCP_TIME_MS=${mcpTime} LLM_TIME_MS=${llmTime} RETRY_TIME_MS=${retryTime}`);
             } catch (e) { /* ignore */ }
-            return createResult(result, healed, reused);
+            const retryReport = readRunReport(result.id);
+            // Without a report the healed copy never ran, so the original run is the result
+            if (retryReport.specs.length === 0) return withoutHealing;
+            return { ...createResult(result, healed, reused), failure: classifyFailure(retryReport, result.errors), original };
         }
       }
     }

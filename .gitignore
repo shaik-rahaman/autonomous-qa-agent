@@ -8,3 +8,4 @@ test-results/
 playwright-report/
 .vscode/
 .DS_Store
+backend/data/jobs/

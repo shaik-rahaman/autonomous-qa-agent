@@ -36,7 +36,9 @@ flowchart TB
 | `backend/src/jira/` | Jira client, issue mapper and step parser |
 | `backend/src/providers/` | `TestManagementProvider` interface and its Jira implementation |
 | `backend/src/agent/` | Generation from typed steps: Gherkin and Playwright code |
-| `backend/src/jobs/` | Background generation for one or more Jira test cases, and the checks on each script |
+| `backend/src/jobs/` | Background generation and execution for one or more Jira test cases, and the checks on each script |
+| `backend/src/store/` | Job history on disk |
+| `backend/src/config/` | Environment, Jira mapping, healing and LLM settings |
 | `backend/src/agents/self-healing/` | Error classification, selector suggestions and healing pipeline |
 | `backend/src/orchestrator/` | Run, heal and retry sequence |
 | `backend/src/execution/` | Runs Playwright and stores results |
@@ -49,7 +51,7 @@ flowchart TB
 1. **Select:** the UI lists projects, modules and test cases from Jira, and any number of test cases can be selected. The selection is held in `useWorkspace`.
 2. **Fetch:** `POST /api/jira/fetch-issue` reads one issue and converts it to numbered steps.
 3. **Generate:** `POST /api/generate-test` creates Gherkin, reads the target page, generates Playwright code, validates it and saves both files.
-4. **Execute:** `POST /api/execute` runs one spec and responds when it has finished. If a locator fails, healing looks at the page the test failed on, suggests a new selector, writes a `temp-healed-*` copy and retries once.
+4. **Execute:** `POST /api/jobs/execute` runs the scripts of one or more test cases in STAGE or UAT, in the background. `POST /api/execute` still runs one spec and responds when it has finished. Both use the same run, heal and retry sequence, described below.
 
 Each run writes its report, results and failure page to `pw-ai-agents/runs/<execution-id>/`; the newest 50 are kept. The failure page is recorded by `pw-ai-agents/support/qa-test.ts`, which `tsconfig.run.json` puts in place of `@playwright/test` without changing the specs.
 
@@ -69,6 +71,50 @@ Each run writes its report, results and failure page to `pw-ai-agents/runs/<exec
 - **Later pages:** only the start page is inspected. Steps that use elements not found there are listed for a person to check.
 
 Generating from text typed into Test Input still uses `POST /api/generate-test` and `AgentExecutor`.
+
+### Environments
+
+STAGE and UAT are set up in `backend/.env`. Restart the backend after changing it.
+
+| Setting | Meaning |
+|---|---|
+| `STAGE_BASE_URL`, `UAT_BASE_URL` | Address of the application. An environment without one cannot be selected |
+| `STAGE_TEST_DATA_<NAME>`, `UAT_TEST_DATA_<NAME>` | Value of `testData("<NAME>")` in that environment only |
+| `TEST_DATA_<NAME>` | Value used by every environment that does not set its own |
+
+- **One script for both:** when a script is generated with an environment selected, its addresses are written relative to it, such as `./login`.
+- **Secrets:** `GET /api/environments` returns names and addresses only. In an execution job, the test process receives neither the backend's own keys nor the other environment's data.
+- **No default:** the UI never selects an environment by itself, and a script with relative addresses does not run without one.
+
+### Running Jira test cases
+
+`ExecutionJobs` runs one test case at a time and continues after a failure. Cancelling stops the test in progress.
+
+Before a run, the script is refused if:
+
+- it is missing, or contains a test for another test case
+- it opens an address outside the selected environment, or one that cannot be checked
+- test data it needs is not set
+
+A pass is accepted only if Playwright's report shows that this test case was run.
+
+### Failure types and healing
+
+`classifyFailure` reads Playwright's report and names the kind of failure. This applies to every run, including single runs and the Healing Lab.
+
+| Type | Meaning | Healed |
+|---|---|---|
+| `locator` | An element to act on was not found, or several matched | Yes, once |
+| `assertion` | An expected result was not met: a possible application defect | Never |
+| `application` | The page did not open, returned HTTP 5xx, or blocked the action, for example with a disabled button | Never |
+| `script` | The test could not run as written | Never |
+| `unknown` | Anything else | Never |
+
+A healed copy replaces every use of a selector. If a check in the test uses the same selector, the test is not healed, because the check would change too. The saved script is never changed. The results of both the original and the healed run are recorded, and the UI shows such a test as "Passed after healing", apart from the passed ones.
+
+### Job history
+
+`JobStore` writes each generation and execution job to `backend/data/jobs/<job id>.json`, which Git ignores. The newest 200 are kept. A job holds the actor, times, environment, issue keys, results, failures and run IDs. Test data values are replaced by their names, and scripts are not included. If the backend stops during a job, the job is shown as interrupted after the restart and its unfinished items as cancelled.
 
 ### Reusable services
 
@@ -135,13 +181,15 @@ These are settings in `backend/.env`, never hardcoded. Restart the backend after
 
 | Area | Limitation |
 |---|---|
-| Generation jobs | Progress is held in memory and is lost when the backend restarts. Saved scripts remain. Job history is planned for Phase 4 |
 | Generation jobs | An accepted script compiles and covers every step, but only running it proves that its selectors work |
-| Healing | An assertion failure can also be healed, which can hide a real defect. Planned for Phase 5 |
+| Healing | A wrong locator inside a check is reported as a failed check, because the two cannot be told apart reliably |
+| Healing | A healed test counts as passed once its copy passes. Approving or rejecting it is planned for Phase 5 |
 | Healing | If neither the page nor the LLM gives an answer, rule-based guesses are still tried |
 | Healing | Healed scripts are temporary copies; the original is not updated |
-| Execution | The UI waits up to 15 minutes on one request for a run. Background runs are planned for Phase 4 |
-| Storage | Results are held in memory, with a partial copy in `/tmp` |
+| Execution | Single runs from Test Input, Execute Script and the Healing Lab still wait on one request, up to 15 minutes |
+| Execution | A job interrupted by a restart is not resumed; its unfinished test cases can be run again |
+| Reports | Full reports of the newest 50 runs are kept. They can contain typed test data, so they stay on this machine and out of Git |
+| Storage | Results of single runs are held in memory, with a partial copy in `/tmp` |
 | Generation from typed steps | If the page cannot be read, code is generated without page elements, so selectors may be wrong |
 | Generation from typed steps | URLs and credentials are written into generated specs, and steps may be reworded |
 | Access | There is no authentication. The service is suitable only for a trusted local machine |
@@ -194,7 +242,7 @@ flowchart TB
 
 ### API changes
 
-Existing routes keep their paths. The `/api/jira/` and generation job routes below are built; the rest are planned:
+Existing routes keep their paths. All except the review and GitHub routes are built:
 
 | Route | Purpose |
 |---|---|
@@ -204,7 +252,8 @@ Existing routes keep their paths. The `/api/jira/` and generation job routes bel
 | `GET /api/jira/test-cases` | Test cases, filtered by `project`, `application` and `module` |
 | `GET /api/environments` | STAGE and UAT names and URLs, without secrets |
 | `POST /api/jobs/generate` | Generate for one or more test cases |
-| `POST /api/jobs/execute` | Run one or more specs |
+| `POST /api/jobs/execute` | Run one or more test cases in STAGE or UAT |
+| `GET /api/jobs` | History, newest first, optionally for one `issueKey` |
 | `GET /api/jobs/:id` | Progress for each test case |
 | `GET /api/jobs/:id/scripts/:key` | Script and Gherkin of one test case |
 | `POST /api/jobs/:id/cancel` | Cancel a job |
@@ -236,9 +285,9 @@ No existing folder is moved or renamed.
 | 0 (done) | Discovery and this document |
 | 1 (done) | Foundation: fix the known limitations that block later phases; add CI |
 | 2 (done) | Jira provider and Project → Application → Module → Test case selection |
-| 3 (in review) | Bulk generation from Jira test cases |
-| 4 | STAGE/UAT environment selection and job history (the run store), both moved here from Phase 3. Individual and bulk execution, with progress, cancel and retry |
-| 5 | Healing classification, diffs and human review |
+| 3 (done) | Bulk generation from Jira test cases |
+| 4 (in review) | STAGE/UAT environment selection and job history, both moved here from Phase 3. Individual and bulk execution, with progress, cancel and retry. Failure types, so that only locator failures are healed |
+| 5 | Diffs and human review of healed tests |
 | 6 | GitHub branch, commit and pull request |
 | 7 | Readiness for multiple users: authentication, roles and audit history |
 

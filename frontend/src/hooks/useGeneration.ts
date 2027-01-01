@@ -15,7 +15,8 @@ export interface GenerationItem {
 export interface GenerationJob {
   id: string;
   url: string;
-  status: 'running' | 'completed' | 'cancelled';
+  environment?: string;
+  status: 'running' | 'completed' | 'cancelled' | 'interrupted';
   items: GenerationItem[];
 }
 
@@ -23,10 +24,11 @@ interface GenerationState {
   job: GenerationJob | null;
   isStarting: boolean;
   error: string | null;
-  start: (issueKeys: string[], url: string) => Promise<void>;
+  start: (issueKeys: string[], url: string, environment?: string) => Promise<void>;
   retryFailed: () => Promise<void>;
   cancel: () => Promise<void>;
   refresh: () => Promise<void>;
+  open: (id: string) => Promise<void>;
 }
 
 const POLL_MS = 1500;
@@ -50,10 +52,10 @@ export const useGeneration = create<GenerationState>((set, get) => {
     isStarting: false,
     error: null,
 
-    start: async (issueKeys, url) => {
+    start: async (issueKeys, url, environment) => {
       set({ isStarting: true, error: null });
       try {
-        show(await apiService.post<GenerationJob>('/jobs/generate', { issueKeys, url: url.trim() }));
+        show(await apiService.post<GenerationJob>('/jobs/generate', { issueKeys, url: url.trim(), environment: environment || undefined }));
       } catch (error) {
         fail(error);
       } finally {
@@ -64,7 +66,7 @@ export const useGeneration = create<GenerationState>((set, get) => {
     retryFailed: async () => {
       const { job, start } = get();
       const keys = job?.items.filter((item) => item.status === 'failed' || item.status === 'cancelled').map((item) => item.key) || [];
-      if (job && keys.length) await start(keys, job.url);
+      if (job && keys.length) await start(keys, job.url, job.environment);
     },
 
     cancel: async () => {
@@ -86,6 +88,14 @@ export const useGeneration = create<GenerationState>((set, get) => {
         if (get().job?.id === job.id) show(latest);
       } catch (error) {
         if (get().job?.id === job.id) fail(error);
+      }
+    },
+
+    open: async (id) => {
+      try {
+        show(await apiService.get<GenerationJob>(`/jobs/${id}`));
+      } catch (error) {
+        fail(error);
       }
     },
   };

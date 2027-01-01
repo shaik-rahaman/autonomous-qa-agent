@@ -22,9 +22,9 @@ const good = [
 ];
 
 /** Builds the spec with one step's code replaced. */
-function build(step = 0, code = '') {
+function build(step = 0, code = '', baseUrl?: string) {
   const blocks = new Map(good.map((line, i) => [i + 1, i + 1 === step ? code : line]));
-  return buildSpec({ key: 'GEN-1', summary: 'Log in', notes: '', url, steps, elements, blocks });
+  return buildSpec({ key: 'GEN-1', summary: 'Log in', notes: '', url, baseUrl, steps, elements, blocks });
 }
 
 it('builds a spec that has every Jira step word for word and compiles', () => {
@@ -86,4 +86,13 @@ it('writes Gherkin with every step word for word', () => {
     '    And Saved',
     '    When Close',
   ]);
+});
+
+it('writes addresses relative to the environment, so that one script runs in all of them', () => {
+  const baseUrl = 'https://app.test/';
+  const spec = build(4, 'await expect(page).toHaveURL("https://app.test/home");', baseUrl);
+  expect(spec.problems).toEqual([]);
+  expect(spec.code).toContain('page.goto("./login", {');
+  expect(spec.code).toContain('toHaveURL("./home")');
+  expect(build(4, 'await expect(page).toHaveURL(/app\\.test\\/home/);', baseUrl).problems).toEqual([expect.stringContaining('host name')]);
 });
