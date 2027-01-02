@@ -7,7 +7,9 @@ import path from 'path';
 import jiraRoutes from '../jira-routes';
 import { createJobRouter } from '../job-routes';
 import { createReviewRouter } from '../review-routes';
+import { requireOwnPage } from '../own-page';
 import routes from '../routes';
+import { signedIn } from '../../auth/__mocks__/signed-in';
 import { AgentExecutor } from '../../agent/executor';
 import { JiraApiError, JiraClient } from '../../jira/jira.client';
 import { runWithLangChain } from '../../orchestrator/langchain.orchestrator';
@@ -23,7 +25,7 @@ let server: Server;
 const http = axios.create({ validateStatus: () => true });
 
 beforeAll(async () => {
-  const app = express().use(express.json()).use('/api', routes).use('/api', jiraRoutes).use('/api', createJobRouter(undefined, reviews)).use('/api', createReviewRouter(reviews));
+  const app = express().use(express.json()).use(requireOwnPage, signedIn()).use('/api', routes).use('/api', jiraRoutes).use('/api', createJobRouter(undefined, reviews)).use('/api', createReviewRouter(reviews));
   app.locals.reviews = reviews;
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
@@ -205,7 +207,7 @@ describe('reviews of healed scripts', () => {
     expect(fs.readFileSync(file, 'utf-8')).toBe(before);
 
     const approved = await http.post(`/reviews/${reviewId}/approve`, { comment: 'ok' }, { headers: { Origin: 'http://localhost:5173' } });
-    expect(approved.data).toMatchObject({ status: 'approved', history: [{}, { actor: 'local', comment: 'ok' }, { action: 'applied' }] });
+    expect(approved.data).toMatchObject({ status: 'approved', history: [{}, { actor: 'tester', comment: 'ok' }, { action: 'applied' }] });
     expect(fs.readFileSync(file, 'utf-8')).toBe(after);
     expect((await http.post(`/reviews/${reviewId}/approve`)).status).toBe(409);
     expect((await http.get('/reviews')).data).toMatchObject({ pending: [], decided: [{ id: reviewId }] });

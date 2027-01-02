@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ExecutionJobPanel } from '@/components/workspace/ExecutionJobPanel';
 import { ExecutionPanel } from '@/components/ExecutionPanel';
 import { ReportViewer } from '@/components/ReportViewer';
+import { ExecutionPage } from '@/pages/ExecutionPage';
 import { useExecution } from '@/hooks/useExecution';
 import { useReviews } from '@/hooks/useReviews';
 import { useTestAgent } from '@/hooks/useTestAgent';
@@ -39,8 +39,8 @@ it.each(LABELS)('%s is shown as "%s" in the list and in single runs', (outcome, 
   useExecution.setState({
     job: { id: 'j', type: 'execute', environment: 'STAGE', baseUrl: '', createdAt: '2027-01-01T10:00:00Z', finishedAt: '2027-01-01T10:01:00Z', status: 'completed', items: [{ key: 'GEN-1', status: 'passed', outcome, healed }] },
   });
-  const list = renderToStaticMarkup(<ExecutionJobPanel />);
-  expect(list).toContain(`>${label}</span>`);
+  const list = renderToStaticMarkup(<ExecutionPage />);
+  expect(list).toContain(`</span>${label}</span>`);
   expect(list).toContain(`1 ${label}`);
   expect(list).toContain('raw count: 1 passed, 0 failed');
 

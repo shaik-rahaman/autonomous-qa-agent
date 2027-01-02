@@ -10,7 +10,7 @@ import { resolveRepoRootFrom } from '../utils/repo-utils';
 
 const RUNS_DIR = path.join(resolveRepoRootFrom(__dirname), 'pw-ai-agents', 'runs');
 const RUN_ID = /^exec-\d+-[a-z0-9]+$/;
-const MAX_RUNS = 50;
+const MAX_RUNS = 200;
 
 export interface RunArtifacts {
   dir: string;

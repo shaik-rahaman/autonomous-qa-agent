@@ -1,6 +1,7 @@
 node_modules/
 .env
 .env.*
+!.env.example
 dist/
 build/
 coverage/
@@ -16,3 +17,9 @@ temp-healed-*
 *.bak
 # Records of created pull requests
 backend/data/publications/
+# Accounts, signing key and activity log
+backend/data/users/
+backend/data/keys/
+backend/data/audit/
+# Copies of the GitHub repository that its scripts run from
+backend/data/repository/

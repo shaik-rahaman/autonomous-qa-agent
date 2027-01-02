@@ -1,30 +1,35 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
+import { formatDate, LINK, Status, TABLE } from '@/components/ui';
 import { useExecution } from '@/hooks/useExecution';
+import { useCan } from '@/hooks/useSession';
 import { ReviewSummary, useReviews } from '@/hooks/useReviews';
-import { REVIEW_STATUS, ReviewView } from './ReviewView';
+import { REVIEW_STATUS, ReviewView, UNVERIFIED } from './ReviewView';
 
-const ReviewList = ({ reviews, onOpen }: { reviews: ReviewSummary[]; onOpen: (id: string) => void }) => (
-  <ul className="max-h-64 overflow-y-auto divide-y divide-gray-700">
-    {reviews.map((review) => (
-      <li key={review.id}>
-        <button onClick={() => onOpen(review.id)} className="w-full py-2 text-left hover:bg-gray-700/50">
-          <span className="block font-bold text-blue-400 break-words">{review.issueKey || review.fileName}</span>
-          <span className="block text-xs text-gray-400">
-            <span className={REVIEW_STATUS[review.status].color}>{REVIEW_STATUS[review.status].label}</span>
-            {' · '}
-            {[review.environment, new Date(review.createdAt).toLocaleString()].filter(Boolean).join(' · ')}
-          </span>
-        </button>
-      </li>
-    ))}
-  </ul>
+export const ReviewList = ({ reviews, onOpen }: { reviews: ReviewSummary[]; onOpen: (id: string) => void }) => (
+  <div className="overflow-x-auto">
+    <table className={TABLE}>
+      <thead><tr><th>Script</th><th>Status</th><th>Locator change</th><th>Environment</th><th>Date</th></tr></thead>
+      <tbody>
+        {reviews.map((review) => (
+          <tr key={review.id}>
+            <td><button type="button" onClick={() => onOpen(review.id)} className={`${LINK} break-words text-left`}>{review.issueKey || review.fileName}</button></td>
+            <td><Status {...REVIEW_STATUS[review.status]} />{review.unverified && <p className="text-xs text-yellow-400">{UNVERIFIED.replace(' · ', '')}</p>}</td>
+            <td className="min-w-60 break-all text-xs"><code>{review.originalSelector}</code> → <code>{review.newSelector}</code></td>
+            <td>{review.environment || '–'}</td>
+            <td className="whitespace-nowrap">{formatDate(review.createdAt)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
 );
 
-/** Healed scripts that wait for a person, and the decisions so far. */
-export const ReviewPanel = () => {
-  const { pending, decided, current, isDeciding, error, load, open, close, decide } = useReviews();
+/** Shows the review that is open, on every page. */
+export const ReviewDialog = () => {
+  const { current, isDeciding, error, load, open, close, decide } = useReviews();
   const { job, refresh } = useExecution();
+  const canDecide = useCan('review');
   const dialog = useRef<HTMLDialogElement>(null);
 
   // A finished run may have added reviews
@@ -43,33 +48,13 @@ export const ReviewPanel = () => {
   };
 
   return (
-    <>
-      {(pending.length > 0 || decided.length > 0 || error) && (
-        <div className="flex flex-col gap-2 border-t border-gray-700 pt-4 text-sm text-gray-300">
-          {pending.length > 0 && (
-            <>
-              <h3 className="font-bold text-white">Healed scripts to review ({pending.length})</h3>
-              <ReviewList reviews={pending} onOpen={open} />
-            </>
-          )}
-          {decided.length > 0 && (
-            <details>
-              <summary className="cursor-pointer font-bold text-white">Past reviews</summary>
-              <ReviewList reviews={decided} onOpen={open} />
-            </details>
-          )}
-          {error && !current && <p role="alert" className="text-red-300 break-words">{error}</p>}
-        </div>
-      )}
-
       <dialog
         ref={dialog}
         onClose={close}
         aria-labelledby="review-title"
         className="w-full max-w-4xl rounded-2xl border border-gray-700 bg-gray-800 p-0 backdrop:bg-black/60"
       >
-        {current && <ReviewView key={current.id} review={current} isDeciding={isDeciding} error={error} onDecide={handleDecision} onClose={close} />}
+        {current && <ReviewView key={current.id} review={current} canDecide={canDecide} isDeciding={isDeciding} error={error} onDecide={handleDecision} onClose={close} />}
       </dialog>
-    </>
   );
 };

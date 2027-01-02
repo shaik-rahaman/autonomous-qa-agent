@@ -8,6 +8,7 @@
     "dev:backend-only": "ts-node src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "create-admin": "ts-node src/create-admin.ts",
     "test": "playwright test",
     "test:unit": "jest",
     "test:ui": "playwright test tests/ui",

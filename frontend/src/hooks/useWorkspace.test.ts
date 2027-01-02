@@ -50,14 +50,27 @@ it('has no applications or modules when Jira has none', async () => {
   expect(state()).toMatchObject({ applications: [], modules: [], testCases: [], error: null });
 });
 
-it('filters by application and module and clears the selection', async () => {
+it('keeps the selection while filtering, and clears it for another project', async () => {
   api(project('GEN', ['GEN-1'], ['Login'], ['Web']));
   await state().selectProject('GEN');
   state().toggle('GEN-1');
   await state().selectApplication('Web');
-  expect(state().selected).toEqual([]);
+  expect(state()).toMatchObject({ selected: ['GEN-1'], titles: { 'GEN-1': 'GEN-1' } });
   await state().selectModule('Login');
   expect(get).toHaveBeenLastCalledWith('/jira/test-cases', { project: 'GEN', application: 'Web', module: 'Login' });
+  api(project('NEW', ['NEW-1']));
+  await state().selectProject('NEW');
+  expect(state()).toMatchObject({ selected: [], titles: {} });
+});
+
+it('selects what is shown without losing what is not', async () => {
+  api(project('GEN', ['GEN-1', 'GEN-2', 'GEN-3']));
+  await state().selectProject('GEN');
+  state().toggle('GEN-3');
+  state().toggleAll(['GEN-1', 'GEN-2']);
+  expect(state().selected).toEqual(['GEN-3', 'GEN-1', 'GEN-2']);
+  state().toggleAll(['GEN-1', 'GEN-2']);
+  expect(state().selected).toEqual(['GEN-3']);
 });
 
 it('ignores a slow answer for a project that is no longer chosen', async () => {

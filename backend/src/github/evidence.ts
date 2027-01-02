@@ -18,7 +18,7 @@ export interface Evidence {
   /** What Playwright itself reported. Says nothing about approval */
   playwright: { passed: number; failed: number };
   /** The decision on the healing this version contains */
-  review?: { id: string; approvedAt: string; actor: string; comment?: string };
+  review?: { id: string; approvedAt: string; actor: string; comment?: string; failedRunId: string; healedRunId: string };
 }
 
 export type Assessment = { evidence: Evidence; problem?: undefined } | { evidence?: undefined; problem: string; outcome?: string };
@@ -31,11 +31,13 @@ export function assessScript(key: string, code: string, jobs: JobStore, reviews:
   // This version came from healing, or equals a healed copy: a person must have approved exactly this text
   const sameText = ofScript.filter((review) => review.healedCode === code);
   const review = sameText.find(({ status }) => status !== 'superseded') || sameText[0];
+  if (sameText.some(({ unverified }) => unverified)) return { problem: 'The review of this version was changed outside the app, so it is not trusted. Generate or edit the script, then run it again' };
   if (review && review.status !== 'approved') return refuse(getOutcome('passed', true, review.status), 'Only an approved healing can be published');
 
   const run = findLatestRun(key, scriptHash, jobs);
   if (run) {
     const { job, item } = run;
+    if (job.unverified) return { problem: 'The history of its latest run was not written by this app, or was changed outside it. Run the test again' };
     const healed = item.healed?.status === 'passed';
     const outcome = getOutcome(item.status, healed, item.reviewId ? reviews.find(item.reviewId)?.status : undefined);
     if (healed) return refuse(outcome, 'The saved script itself failed, and only its healed copy passed');
@@ -79,7 +81,7 @@ const refuse = (outcome: string, reason: string): Assessment => ({ outcome, prob
 
 function toDecision(review: Review): Evidence['review'] {
   const decision = [...review.history].reverse().find(({ action }) => action === 'approved');
-  return { id: review.id, approvedAt: decision?.at || '', actor: decision?.actor || '', comment: decision?.comment };
+  return { id: review.id, approvedAt: decision?.at || '', actor: decision?.actor || '', comment: decision?.comment, failedRunId: review.originalRunId, healedRunId: review.healedRunId };
 }
 
 /** The newest finished run of exactly this version, whether it passed or failed. */

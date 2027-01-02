@@ -27,6 +27,7 @@ export interface Preview {
   branch?: string;
   title?: string;
   body?: string;
+  commitMessage?: string;
   problem?: string;
   existing?: { number: number; url: string };
 }
@@ -52,7 +53,11 @@ interface GitHubState {
   isLoading: boolean;
   isPublishing: boolean;
   error: string | null;
+  /** Answer of the last access check */
+  access: { isReady: boolean; problem?: string } | null;
+  isCheckingAccess: boolean;
   load: () => Promise<void>;
+  checkAccess: () => Promise<void>;
   open: (issueKeys: string[]) => Promise<void>;
   toggle: (issueKey: string) => Promise<void>;
   publish: () => Promise<Publication | undefined>;
@@ -86,6 +91,8 @@ export const useGitHub = create<GitHubState>((set, get) => {
     isLoading: false,
     isPublishing: false,
     error: null,
+    access: null,
+    isCheckingAccess: false,
 
     load: async () => {
       try {
@@ -94,6 +101,18 @@ export const useGitHub = create<GitHubState>((set, get) => {
         set({ status, publications });
       } catch (error) {
         set({ error: messageOf(error) });
+      }
+    },
+
+    checkAccess: async () => {
+      if (get().isCheckingAccess) return;
+      set({ access: null, isCheckingAccess: true });
+      try {
+        set({ access: await apiService.post<{ isReady: boolean; problem?: string }>('/github/check', {}) });
+      } catch (error) {
+        set({ access: { isReady: false, problem: messageOf(error) } });
+      } finally {
+        set({ isCheckingAccess: false });
       }
     },
 

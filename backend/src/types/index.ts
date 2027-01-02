@@ -26,6 +26,11 @@ export interface DOMElement {
   selector: string;
   placeholder?: string;
   type?: string;
+  /** Text of the element's <label>, or its aria-label */
+  label?: string;
+  testId?: string;
+  /** Address of a link */
+  href?: string;
   /** Raw attributes, present on elements recorded from a failed test's page */
   attributes?: Record<string, string>;
 }

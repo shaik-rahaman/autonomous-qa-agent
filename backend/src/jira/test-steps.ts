@@ -15,6 +15,21 @@ const EXPECTED = /^expected(?:\s+(?:results?|outcomes?|behaviou?r))?\s*:\s*(.*)$
 const STEPS = /^(?:test\s+)?steps(?:\s+to\s+\w+)?\s*:?$/i;
 const HEADING = /^[A-Za-z][\w /-]{0,40}:$/;
 
+/** "1. Open 2. Type 3. Save" in one paragraph, one line per step. Fewer than three numbers could be part of a sentence. */
+function splitNumbered(content: string): string[] {
+  return content.split('\n').flatMap((line) => {
+    if (!/^\s*1[.)]\s/.test(line) || /^\s*2[.)]\s/m.test(content)) return [line];
+    const starts = [0];
+    for (let number = 2; ; number++) {
+      const from = starts[starts.length - 1] + 1;
+      const next = line.slice(from).search(new RegExp(`\\s${number}[.)]\\s`));
+      if (next < 0) break;
+      starts.push(from + next);
+    }
+    return starts.length < 3 ? [line] : starts.map((start, i) => line.slice(start, starts[i + 1]).trim());
+  });
+}
+
 /**
  * Reads the listed steps and expected results without rewording, merging or dropping any.
  * JiraParser tidies text for a person to edit; this is for generating without review of each step.
@@ -25,7 +40,7 @@ export function readTestSteps(content: string): TestCaseContent {
   let section: 'steps' | 'expected' | 'notes' = 'steps';
   let lastItem: TestStep | undefined;
 
-  for (const raw of content.split('\n')) {
+  for (const raw of splitNumbered(content)) {
     const line = raw.trim();
     if (!line) continue;
 

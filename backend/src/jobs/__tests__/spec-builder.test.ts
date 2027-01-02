@@ -65,7 +65,7 @@ it.each([
   ['mocked responses', 3, 'await page.route("**", (r) => r.fulfill({}));', /"route" is not allowed/],
   ['a syntax error', 3, 'await page.locator(".btn".click();', /syntax error/],
   ['code outside its step', 3, 'await page.title(); }; async () => {', /unbalanced braces/],
-  ['an unknown method', 3, 'await page.locator(".btn").press_it();', /press_it/],
+  ['an unknown method', 3, 'await page.locator("#login").press_it();', /press_it/],
   ['a variable of another step', 3, 'await button.click(); await page.title();', /button/],
 ])('rejects %s', (_case, step, code, problem) => {
   expect(build(step, code).problems.join('\n')).toMatch(problem);
@@ -95,4 +95,29 @@ it('writes addresses relative to the environment, so that one script runs in all
   expect(spec.code).toContain('page.goto("./login", {');
   expect(spec.code).toContain('toHaveURL("./home")');
   expect(build(4, 'await expect(page).toHaveURL(/app\\.test\\/home/);', baseUrl).problems).toEqual([expect.stringContaining('host name')]);
+});
+
+it('checks a result that Jira states twice once, under both texts', () => {
+  const check = good[3];
+  const twice: TestStep[] = [...steps.slice(0, 3), { kind: 'action', text: 'Verify the dashboard is shown' }, steps[3]];
+  const make = (last: string) => buildSpec({ key: 'GEN-1', summary: 'Log in', notes: '', url, steps: twice, elements, blocks: new Map([...good.slice(0, 3), check, last].map((line, i) => [i + 1, line])) });
+  const same = make(check);
+  expect(same.problems).toEqual([]);
+  expect(same.code).toContain('test.step("4. Verify the dashboard is shown / 5. Expected result: Dashboard is shown", async');
+  expect(same.code.split(check)).toHaveLength(2);
+
+  const other = make('await expect(page).toHaveURL("https://app.test/home");');
+  expect(other.code.match(/test\.step\(/g)).toHaveLength(5);
+  // A repeated action is not a repeated check
+  const typed = buildSpec({ key: 'GEN-1', summary: 'Log in', notes: '', url, steps: [steps[0], steps[2], steps[2], steps[3]], elements, blocks: new Map([good[0], good[2], good[2], check].map((line, i) => [i + 1, line])) });
+  expect(typed.code.match(/test\.step\(/g)).toHaveLength(4);
+});
+
+it('refuses a sign-in step that only opens the page', () => {
+  const page = [...elements, { name: 'Password', selector: '[name="password"]', role: 'input', type: 'password' }];
+  const open = `await page.goto("${url}");`;
+  const sign = (code: string) =>
+    buildSpec({ key: 'GEN-1', summary: 'Search', notes: '', url, steps: [{ kind: 'action', text: 'Login to the application' }], elements: page, blocks: new Map([[1, code]]) }).problems;
+  expect(sign(open)).toEqual(['Step 1: it must sign in, by filling in the username and the password and pressing the button']);
+  expect(sign(`${open} await page.getByPlaceholder("Username").fill(testData("USERNAME")); await page.locator("[name='password']").fill(testData("PASSWORD"));`)).toEqual([]);
 });

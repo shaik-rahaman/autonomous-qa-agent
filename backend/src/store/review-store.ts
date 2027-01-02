@@ -1,5 +1,6 @@
 /** Reviews of healed scripts */
 import { RecordStore } from './record-store';
+import { Verifiable } from './seal';
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 
@@ -15,7 +16,7 @@ export interface ReviewEvent {
   backup?: string;
 }
 
-export interface Review {
+export interface Review extends Verifiable {
   id: string;
   status: ReviewStatus;
   createdAt: string;

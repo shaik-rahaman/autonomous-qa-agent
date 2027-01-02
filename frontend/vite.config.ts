@@ -16,11 +16,11 @@ export default defineConfig({
     proxy: {
       // All /api routes go to the main backend (3000)
       '/report': {
-        target: 'http://localhost:3000',
+        target: 'http://127.0.0.1:3000',
         changeOrigin: true,
       },
       '/api': {
-        target: 'http://localhost:3000',
+        target: 'http://127.0.0.1:3000',
         changeOrigin: true,
         rewrite: (path) => path,
       },

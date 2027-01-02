@@ -9,7 +9,7 @@ const base: ReviewDetails = {
   diff: [[{ type: 'removed', text: 'click #a', line: 7 }, { type: 'added', text: 'click #b', line: 7 }]],
 };
 const render = (changes: Partial<ReviewDetails> = {}) =>
-  renderToStaticMarkup(<ReviewView review={{ ...base, ...changes }} isDeciding={false} error={null} onDecide={() => {}} onClose={() => {}} />);
+  renderToStaticMarkup(<ReviewView canDecide review={{ ...base, ...changes }} isDeciding={false} error={null} onDecide={() => {}} onClose={() => {}} />);
 const button = (html: string, text: string) => html.match(new RegExp(`<button[^>]*>${text}</button>`))?.[0];
 
 it('shows the change and offers a decision, with rejection only after a reason', () => {

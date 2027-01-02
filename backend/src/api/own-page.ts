@@ -1,12 +1,16 @@
 import { NextFunction, Request, Response } from 'express';
 
-/** Other websites open in the same browser must not be able to decide or publish. Requests without an origin do not come from a page. */
+const DEVELOPMENT_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+
+/** Address of the UI, when the backend does not serve it itself. */
+export const getAppOrigins = (): string[] => (process.env.APP_ORIGIN?.trim() ? [process.env.APP_ORIGIN.trim().replace(/\/+$/, '')] : DEVELOPMENT_ORIGINS);
+
+/** Other websites open in the same browser must not be able to change anything. Requests without an origin do not come from a page. */
 export function requireOwnPage(req: Request, res: Response, next: NextFunction) {
   const origin = req.get('origin');
-  if (!origin) return next();
+  if (!origin || getAppOrigins().includes(origin)) return next();
   try {
-    const { host, hostname } = new URL(origin);
-    if (host === req.get('host') || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return next();
+    if (new URL(origin).host === req.get('host')) return next();
   } catch {
     // "null" and other values that are not an address
   }

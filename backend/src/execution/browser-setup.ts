@@ -1,135 +1,41 @@
 /**
- * Browser Setup Service
- * Initializes Playwright browsers once at server startup
- * Avoids 120-second installation check on every test execution
+ * Installs Chromium at the start of the backend, if the tests cannot find it yet
  */
-
-import { execSync } from 'child_process';
-import path from 'path';
+import { spawn } from 'child_process';
 import fs from 'fs';
+import path from 'path';
 import { logger } from '../utils/logger';
+import { resolveRepoRootFrom } from '../utils/repo-utils';
 
-let browserInitialized = false;
-let initializationInProgress = false;
+const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
+const FRAMEWORK_DIR = path.join(resolveRepoRootFrom(__dirname), 'pw-ai-agents');
 
-/**
- * Initialize Playwright browsers at server startup
- * Returns immediately if already initialized
- */
+/** Whether the Playwright version of pw-ai-agents has its browser. Both forms of Chromium are needed: the smaller one runs without a window. */
+export async function isChromiumInstalled(): Promise<boolean> {
+  const output = await runCli(['install', '--dry-run', 'chromium']);
+  const folders = [...output.matchAll(/Install location:\s+(.+)/g)].map(([, folder]) => folder.trim());
+  return folders.length > 0 && folders.every((folder) => fs.existsSync(path.join(folder, 'INSTALLATION_COMPLETE')));
+}
+
 export async function initializePlaywrightBrowsers(): Promise<void> {
-  // Return early if already initialized
-  if (browserInitialized) {
-    logger.info('✓ Playwright browsers already initialized');
-    return;
-  }
-
-  // Return early if initialization is in progress (avoid duplicate work)
-  if (initializationInProgress) {
-    logger.info('⏳ Browser initialization already in progress, waiting...');
-    // Wait for in-progress initialization
-    while (initializationInProgress) {
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return;
-  }
-
-  initializationInProgress = true;
-  const startTime = Date.now();
-
-  try {
-    // Discover pw-ai-agents directory from repo root
-    const repoRoot = path.resolve(__dirname, '../../..');
-    const pwAiAgentsDir = path.join(repoRoot, 'pw-ai-agents');
-
-    logger.info(`🔧 Browser Initialization: Starting...`);
-    logger.info(`   Repository Root: ${repoRoot}`);
-    logger.info(`   PW-AI-Agents Dir: ${pwAiAgentsDir}`);
-
-    // Verify directory exists
-    if (!fs.existsSync(pwAiAgentsDir)) {
-      logger.warn(`⚠️ Browser Init: pw-ai-agents directory not found at ${pwAiAgentsDir}`);
-      initializationInProgress = false;
-      return;
-    }
-
-    // Find Playwright CLI
-    const localPlaywrightCli = path.join(pwAiAgentsDir, 'node_modules', '@playwright', 'test', 'cli.js');
-
-    if (!fs.existsSync(localPlaywrightCli)) {
-      logger.warn(`⚠️ Browser Init: Playwright CLI not found at ${localPlaywrightCli}`);
-      logger.warn(`   Make sure to run: npm install in pw-ai-agents/`);
-      initializationInProgress = false;
-      return;
-    }
-
-    // Step 1: Check if browsers are already installed (fast - 100-200ms)
-    logger.info(`🔍 Browser Init: Checking for existing installation...`);
-    const checkStartTime = Date.now();
-
-    try {
-      execSync(`${process.execPath} "${localPlaywrightCli}" install --check`, {
-        cwd: pwAiAgentsDir,
-        timeout: 5000,
-        stdio: 'pipe', // Suppress output
-      });
-
-      const checkTime = Date.now() - checkStartTime;
-      logger.success(`✅ Browser Init: Browsers already installed (checked in ${checkTime}ms)`);
-      browserInitialized = true;
-      initializationInProgress = false;
-      return;
-    } catch (checkErr) {
-      // Not installed, proceed with full installation
-      logger.info(`📦 Browser Init: Browsers not installed, proceeding with installation...`);
-    }
-
-    // Step 2: Full browser installation (can take 30-120 seconds)
-    logger.info(`⏳ Browser Init: Installing Playwright browsers (this may take 30-120 seconds)...`);
-    const installStartTime = Date.now();
-
-    try {
-      execSync(`${process.execPath} "${localPlaywrightCli}" install --with-deps`, {
-        cwd: pwAiAgentsDir,
-        timeout: 180000, // 3 minutes max
-        stdio: 'pipe', // Suppress output during setup
-      });
-
-      const installTime = Date.now() - installStartTime;
-      logger.success(`✅ Browser Init: Playwright browsers installed in ${installTime}ms`);
-      browserInitialized = true;
-    } catch (installErr) {
-      logger.error(`❌ Browser Init: Installation failed`, installErr);
-      logger.warn(`⚠️ Browser Init: Browsers not available at startup, will retry on first test execution`);
-      // Don't set browserInitialized = true; let executor retry
-    }
-  } catch (err) {
-    logger.error(`❌ Browser Init: Unexpected error during initialization`, err);
-    logger.warn(`⚠️ Browser Init: Falling back to on-demand installation`);
-  } finally {
-    initializationInProgress = false;
-    const totalTime = Date.now() - startTime;
-    logger.info(`🔧 Browser Init: Completed in ${totalTime}ms`);
-  }
+  if (await isChromiumInstalled()) return;
+  logger.info('Installing Chromium. This is needed once, and takes a few minutes');
+  await runCli(['install', 'chromium']);
 }
 
-/**
- * Get current browser initialization status
- */
-export function getBrowserStatus(): {
-  initialized: boolean;
-  inProgress: boolean;
-} {
-  return {
-    initialized: browserInitialized,
-    inProgress: initializationInProgress,
-  };
-}
-
-/**
- * Reset browser status (for testing purposes)
- */
-export function resetBrowserStatus(): void {
-  browserInitialized = false;
-  initializationInProgress = false;
-  logger.info('🔄 Browser status reset');
+/** Runs beside the server, which keeps answering. */
+function runCli(args: string[]): Promise<string> {
+  const cli = path.join(FRAMEWORK_DIR, 'node_modules', '@playwright', 'test', 'cli.js');
+  if (!fs.existsSync(cli)) throw new Error('Playwright is missing. Run "npm install" in pw-ai-agents/');
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd: FRAMEWORK_DIR, timeout: INSTALL_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    let errors = '';
+    child.stdout.on('data', (data) => (output += data));
+    child.stderr.on('data', (data) => (errors += data));
+    child.on('error', reject);
+    child.on('close', (code) =>
+      code === 0 ? resolve(output) : reject(new Error(`Playwright could not do "${args.join(' ')}". Run "npx playwright install chromium" in pw-ai-agents/. ${errors.trim().split('\n').pop()}`))
+    );
+  });
 }

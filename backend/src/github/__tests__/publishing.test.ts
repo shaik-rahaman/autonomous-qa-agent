@@ -7,7 +7,9 @@ import { Server } from 'http';
 import { AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
+import { signedIn } from '../../auth/__mocks__/signed-in';
 import { createGitHubRouter } from '../../api/github-routes';
+import { requireOwnPage } from '../../api/own-page';
 import { hashScript } from '../../jobs/execution-jobs';
 import { ReviewService } from '../../review/review.service';
 import { JobStore } from '../../store/job-store';
@@ -55,7 +57,7 @@ function reviewed(status: ReviewStatus, healedCode: string, key = KEY): Review {
   const review: Review = {
     id: randomUUID(), status, createdAt: at, fileName: `${key}.spec.ts`, issueKey: key, environment: 'STAGE', originalRunId: 'exec-1-old', healedRunId: 'exec-2-healed',
     failure: 'x', originalSelector: '#a', newSelector: '#b', originalCode: 'old', healedCode,
-    history: [{ at, actor: 'system', action: 'created' }, ...(status === 'approved' ? [{ at, actor: 'local', action: 'approved' as const }, { at, actor: 'system', action: 'applied' as const }] : [])],
+    history: [{ at, actor: 'system', action: 'created' }, ...(status === 'approved' ? [{ at, actor: 'rita', action: 'approved' as const }, { at, actor: 'system', action: 'applied' as const }] : [])],
   };
   reviewStore.save(review);
   return review;
@@ -71,7 +73,7 @@ async function startApp(token = TOKEN) {
   const client = token ? new GitHubClient('owner/repo', token, github.url) : undefined;
   const settings = token ? { repository: 'owner/repo', token } : { repository: 'owner/repo', problem: 'Set GITHUB_TOKEN' };
   const service = new PublicationService(settings, jobs, new ReviewService(reviewStore), new RecordStore(folder), client);
-  const app = express().use(express.json()).use('/api', createGitHubRouter(service));
+  const app = express().use(express.json()).use(requireOwnPage, signedIn()).use('/api', createGitHubRouter(service));
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 }
@@ -128,7 +130,7 @@ describe('publishing', () => {
       expect.objectContaining({
         status: 'created', repository: 'owner/repo', commit: expect.any(String), pullRequest: { number: 1, url: expect.any(String) },
         tests: [expect.objectContaining({ issueKey: KEY, evidence: expect.objectContaining({ outcome: 'passed', environment: 'STAGE', runId: 'exec-1-zzgh1', jobId: expect.any(String), scriptHash: hashScript(fs.readFileSync(fileOf(KEY), 'utf-8')) }) })],
-        history: [expect.objectContaining({ actor: 'local', action: 'confirmed' }), expect.objectContaining({ actor: 'system', action: 'branch-created' }), expect.objectContaining({ action: 'pull-request-created', comment: '#1' })],
+        history: [expect.objectContaining({ actor: 'tester', action: 'confirmed' }), expect.objectContaining({ actor: 'system', action: 'branch-created' }), expect.objectContaining({ action: 'pull-request-created', comment: '#1' })],
       }),
     ]);
     expect((await http.get('/github/pull-requests')).data.publications).toEqual(records());
@@ -201,9 +203,9 @@ describe('what may be published', () => {
     reviewed('approved', save());
     const shown = await preview();
     expect(shown.items[0]).toMatchObject({ outcome: 'passed-approved', evidence: { runId: 'exec-2-healed', playwright: { passed: 1, failed: 1 } } });
-    expect(shown.body).toContain('| Passed – Approved | STAGE |');
-    expect(shown.body).toMatch(/## Review outcomes\n\n- \*\*Passed without healing:\*\* 0\n- \*\*Passed – Approved:\*\* 1/);
-    expect(shown.body).toMatch(/## Playwright's raw result\n\n1 passed, 1 failed\..*does not show whether a healing was approved/);
+    expect(shown.body).toMatch(/## Execution results[^#]*\| STAGE \| Passed \| `exec-2-healed`[^#]*raw count: 1 passed, 1 failed\. The failures are runs from before a healing/);
+    expect(shown.body).toMatch(/## Healing activity[^#]*\| ZZGH-1 \| `exec-1-old` \| `exec-2-healed` \|/);
+    expect(shown.body).toMatch(/## Human review of healings[^#]*\| ZZGH-1 \| Approved \| rita \| \d{4}-\d\d-\d\d \|/);
     expect((await publish(shown.id)).status).toBe(201);
   });
 
@@ -376,11 +378,33 @@ describe('access', () => {
     expect(data).toEqual({ repository: 'owner/repo', baseBranch: 'main', isReady: true });
   });
 
+  it('checks the token and its permissions without creating anything', async () => {
+    const check = async () => http.post('/github/check');
+    expect((await check()).data).toEqual({ repository: 'owner/repo', isReady: true });
+
+    github.failures.set('POST /git/refs', { status: 403 });
+    expect((await check()).data).toEqual({ repository: 'owner/repo', isReady: false, problem: 'The token needs read and write access to Contents in owner/repo' });
+    github.failures.set('POST /git/refs', { status: 404 });
+    github.failures.set('POST /pulls', { status: 403 });
+    expect((await check()).data.problem).toContain('Contents and Pull requests');
+
+    github.failures.set('GET /git/ref/heads/main', { status: 401 });
+    expect(await check()).toMatchObject({ status: 502, data: { error: expect.stringMatching(/did not accept the token/) } });
+    github.failures.set('POST /pulls', { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+    expect(await check()).toMatchObject({ status: 502, data: { error: expect.stringMatching(/limiting requests/) } });
+    expect((await http.post('/github/check', {}, { headers: { Origin: 'https://evil.test' } })).status).toBe(403);
+
+    expect([...github.branches.keys()]).toEqual(['main']);
+    expect(github.pulls).toEqual([]);
+    expect(records()).toEqual([]);
+  });
+
   it('says what is missing without a token', async () => {
     await new Promise((resolve) => server.close(resolve));
     await startApp('');
     expect((await http.get('/github')).data).toMatchObject({ isReady: false, problem: 'Set GITHUB_TOKEN' });
     expect((await http.post('/github/preview', { issueKeys: [KEY] })).status).toBe(503);
+    expect(await http.post('/github/check')).toMatchObject({ status: 503, data: { error: 'Set GITHUB_TOKEN' } });
   });
 
   it('refuses other websites and wrong keys', async () => {

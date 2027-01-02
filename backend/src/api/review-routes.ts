@@ -6,8 +6,8 @@ import { hasReport } from '../execution/run-artifacts';
 import { diffLines } from '../review/line-diff';
 import { ReviewError, ReviewService } from '../review/review.service';
 import { Review } from '../store/review-store';
+import { getActor } from '../auth/guard';
 import { logger } from '../utils/logger';
-import { requireOwnPage } from './own-page';
 
 const LISTED_REVIEWS = 200;
 
@@ -25,9 +25,9 @@ export function createReviewRouter(reviews: ReviewService): Router {
     healedReportUrl: reportUrl(review.healedRunId),
   });
 
-  const decide = (decision: (id: string, comment: unknown) => Review) => (req: Request, res: Response) => {
+  const decide = (decision: (id: string, actor: string, comment: unknown) => Review) => (req: Request, res: Response) => {
     try {
-      res.json(toDetails(decision(req.params.id, req.body?.comment)));
+      res.json(toDetails(decision(req.params.id, getActor(res), req.body?.comment)));
     } catch (error) {
       if (error instanceof ReviewError) return res.status(error.status).json({ error: error.message });
       logger.error('Review decision failed', error);
@@ -51,10 +51,10 @@ export function createReviewRouter(reviews: ReviewService): Router {
   });
 
   /** POST /reviews/:id/approve { comment? } - backs up and replaces the saved script */
-  router.post('/reviews/:id/approve', requireOwnPage, decide((id, comment) => reviews.approve(id, comment)));
+  router.post('/reviews/:id/approve', decide((id, actor, comment) => reviews.approve(id, actor, comment)));
 
   /** POST /reviews/:id/reject { comment } */
-  router.post('/reviews/:id/reject', requireOwnPage, decide((id, comment) => reviews.reject(id, comment)));
+  router.post('/reviews/:id/reject', decide((id, actor, comment) => reviews.reject(id, actor, comment)));
 
   return router;
 }
