@@ -23,6 +23,9 @@ export interface ReviewSummary {
   failure: string;
   originalSelector: string;
   newSelector: string;
+  strategy?: string;
+  confidence?: number;
+  unverified?: boolean;
   history: ReviewEvent[];
 }
 

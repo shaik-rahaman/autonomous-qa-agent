@@ -8,19 +8,21 @@ import { GitHubSettings, BASE_BRANCH } from '../config/github';
 import { inspectSpec } from '../execution/spec-inspector';
 import { DiffLine, diffLines } from '../review/line-diff';
 import { ReviewService } from '../review/review.service';
-import { JobStore, LOCAL_ACTOR } from '../store/job-store';
+import { JobStore } from '../store/job-store';
 import { RecordStore } from '../store/record-store';
+import { Verifiable } from '../store/seal';
 import { FileManager } from '../utils/file-manager';
 import { logger } from '../utils/logger';
 import { resolvePwAiAgentsGeneratedDir } from '../utils/repo-utils';
 import { assessScript, Evidence } from './evidence';
-import { BRANCH_PREFIX, GitHubApiError, GitHubClient, PullRequest, TreeFile } from './github.client';
+import { BRANCH_PREFIX, GitHubApiError, GitHubClient, PullRequest, PullRequestState, TreeFile } from './github.client';
 import { buildBody, buildCommitMessage, buildTitle, PublishedTest } from './pull-request-text';
-import { findSecrets, getKnownSecrets, SecretFinding } from './secret-scan';
+import { findCredentialProblem, findSecrets, getKnownSecrets, SecretFinding } from './secret-scan';
 
 const GENERATED_DIR = resolvePwAiAgentsGeneratedDir(__dirname);
 const REPOSITORY_DIR = path.resolve(GENERATED_DIR, '..', '..', '..', '..');
 const SYSTEM_ACTOR = 'system';
+const MAX_REFRESHED = 100;
 
 export interface PreviewFile {
   path: string;
@@ -49,6 +51,7 @@ export interface Preview {
   branch?: string;
   title?: string;
   body?: string;
+  commitMessage?: string;
   /** Why the publishable items together cannot be published */
   problem?: string;
   /** An open pull request that stands in the way */
@@ -59,11 +62,11 @@ export interface PublicationEvent {
   at: string;
   /** "system" for what happened without a person */
   actor: string;
-  action: 'confirmed' | 'branch-created' | 'branch-reused' | 'pull-request-created' | 'failed';
+  action: 'confirmed' | 'branch-created' | 'branch-reused' | 'pull-request-created' | 'merged' | 'closed' | 'reopened' | 'failed';
   comment?: string;
 }
 
-export interface Publication {
+export interface Publication extends Verifiable {
   id: string;
   createdAt: string;
   status: 'running' | 'created' | 'failed';
@@ -71,7 +74,8 @@ export interface Publication {
   branch: string;
   title: string;
   commit?: string;
-  pullRequest?: { number: number; url: string };
+  /** state is what GitHub said when it was last asked. Without one it was open */
+  pullRequest?: { number: number; url: string; state?: PullRequestState };
   tests: PublishedTest[];
   history: PublicationEvent[];
 }
@@ -100,6 +104,8 @@ const blobSha = (content: string) => createHash('sha1').update(`blob ${Buffer.by
 const event = (actor: string, action: PublicationEvent['action'], comment?: string): PublicationEvent => ({ at: new Date().toISOString(), actor, action, comment });
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+export const connect = ({ repository, token }: GitHubSettings) => (token ? new GitHubClient(repository, token) : undefined);
+
 export class PublicationService {
   private isPublishing = false;
   private isReconciled = false;
@@ -110,13 +116,22 @@ export class PublicationService {
     private jobs: JobStore,
     private reviews: ReviewService,
     private store = new RecordStore<Publication>(),
-    client?: GitHubClient
+    client = connect(settings)
   ) {
-    this.client = client || (settings.token ? new GitHubClient(settings.repository, settings.token) : undefined);
+    this.client = client;
   }
 
   getStatus() {
     return { repository: this.settings.repository, baseBranch: BASE_BRANCH, isReady: !!this.client, problem: this.client ? undefined : this.settings.problem };
+  }
+
+  /** Asks GitHub whether the token works and has the permissions. Creates nothing */
+  async checkAccess(): Promise<{ repository: string; isReady: boolean; problem?: string }> {
+    const { repository } = this.settings;
+    if (!this.client) throw new PublicationError(this.settings.problem || 'GitHub is not set up', 503);
+    const missing = await this.client.findMissingPermissions();
+    if (missing.length === 0) return { repository, isReady: true };
+    return { repository, isReady: false, problem: `The token needs read and write access to ${missing.join(' and ')} in ${repository}` };
   }
 
   /** Newest first */
@@ -125,16 +140,34 @@ export class PublicationService {
     return this.store.list();
   }
 
-  async preview(keys: string[]): Promise<Preview> {
-    return (await this.plan(keys)).preview;
+  /** Asks GitHub what became of the pull requests. A merged one stays merged, so it is not asked about again */
+  async refresh(): Promise<Publication[]> {
+    if (!this.client) throw new PublicationError(this.settings.problem || 'GitHub is not set up', 503);
+    for (const record of this.list().slice(0, MAX_REFRESHED)) {
+      const { pullRequest, unverified, repository } = record;
+      // Saving signs a record, and one that was changed outside the app must not become trusted
+      if (!pullRequest || unverified || pullRequest.state === 'merged' || repository !== this.settings.repository) continue;
+      const { state, at, by } = await this.client.getPullRequestState(pullRequest.number);
+      // Another check may have been faster
+      const current = this.store.get(record.id)?.pullRequest?.state || 'open';
+      if (state === current) continue;
+      const entry = { ...event(SYSTEM_ACTOR, state === 'open' ? 'reopened' : state, by && `by ${by} on GitHub`), ...(at && { at }) };
+      this.store.save({ ...record, pullRequest: { ...pullRequest, state }, history: [...record.history, entry] });
+    }
+    return this.list();
+  }
+
+  /** @param actor who would publish it. Their name is part of the text, so nobody else can confirm this preview */
+  async preview(actor: string, keys: string[]): Promise<Preview> {
+    return (await this.plan(actor, keys)).preview;
   }
 
   /** @param previewId the preview the person confirmed. It no longer fits when a file, an outcome or the text has changed */
-  async publish(keys: string[], previewId: string): Promise<Publication> {
+  async publish(actor: string, keys: string[], previewId: string): Promise<Publication> {
     if (this.isPublishing) throw new PublicationError('Another pull request is being created. Wait until it is done', 409);
     this.isPublishing = true;
     try {
-      const { preview, base, tree, files, tests } = await this.plan(keys);
+      const { preview, base, tree, files, tests } = await this.plan(actor, keys);
       const refused = preview.items.find(({ problem }) => problem);
       if (refused) throw new PublicationError(`${refused.issueKey} cannot be published: ${refused.problem}`, 409);
       if (preview.problem) throw new PublicationError(preview.problem, 409, preview.existing);
@@ -150,7 +183,7 @@ export class PublicationService {
         branch: preview.branch!,
         title: preview.title!,
         tests,
-        history: [event(LOCAL_ACTOR, 'confirmed', `Preview ${previewId.slice(0, 12)}`)],
+        history: [event(actor, 'confirmed', `Preview ${previewId.slice(0, 12)}`)],
       };
       this.store.save(record);
       return await this.send(record, { base, tree, files, body: preview.body! });
@@ -208,7 +241,7 @@ export class PublicationService {
     }
   }
 
-  private async plan(keys: string[]): Promise<Plan> {
+  private async plan(actor: string, keys: string[]): Promise<Plan> {
     if (!this.client) throw new PublicationError(this.settings.problem || 'GitHub is not configured', 503);
     const known = getKnownSecrets(process.env, this.settings.token);
 
@@ -233,7 +266,7 @@ export class PublicationService {
         item.files.push({ path: filePath, change, diff, secrets });
       }
       const changed = item.files.filter(({ change }) => change !== 'unchanged');
-      if (!item.problem && item.files.some(({ secrets }) => secrets.length)) item.problem = 'It contains a credential. Use testData("NAME") in the script instead, then run it again';
+      item.problem = findCredentialProblem(contents.map(({ content }) => content), known) || item.problem;
       if (!item.problem && changed.length === 0) item.problem = `${BASE_BRANCH} already has this version`;
       items.push(item);
       if (item.problem) continue;
@@ -247,7 +280,8 @@ export class PublicationService {
     const version = createHash('sha256').update(JSON.stringify(files.map(({ path: filePath, content }) => [filePath, content]))).digest('hex');
     preview.branch = `${BRANCH_PREFIX}${tests.length === 1 ? tests[0].issueKey : `${tests.length}-tests`}-${version.slice(0, 10)}`;
     preview.title = buildTitle(tests);
-    preview.body = buildBody(tests);
+    preview.body = buildBody(tests, actor);
+    preview.commitMessage = buildCommitMessage(tests);
     if (findSecrets(`${preview.title}\n${preview.body}\n${buildCommitMessage(tests)}`, known).length) {
       preview.problem = 'The Jira title of a test case contains a credential, and it would appear in the pull request';
     }
@@ -276,7 +310,7 @@ export class PublicationService {
   private reconcile(): void {
     if (this.isReconciled) return;
     this.isReconciled = true;
-    for (const record of this.store.list().filter(({ status }) => status === 'running')) {
+    for (const record of this.store.list().filter(({ status, unverified }) => status === 'running' && !unverified)) {
       const comment = `The backend stopped during this. Check ${record.branch} on GitHub`;
       this.store.save({ ...record, status: 'failed', history: [...record.history, event(SYSTEM_ACTOR, 'failed', comment)] });
     }

@@ -27,6 +27,8 @@ export function createReportRouter(reviews: ReviewService): Router {
     if (req.path === '/' && !req.originalUrl.split('?')[0].endsWith('/')) {
       return res.redirect(`/report/${req.params.id}/`);
     }
+    // Copies of tested pages are not part of the report, and must not act as this app
+    if (/^\/data\/.*\.html?$/i.test(req.path)) res.set('Content-Security-Policy', 'sandbox');
     const notice = ['/', '/index.html'].includes(req.path) ? getNotice(req.params.id, reviews) : undefined;
     if (!notice) return express.static(reportDir)(req, res, next);
     // The review can change at any time, so this page must not be cached

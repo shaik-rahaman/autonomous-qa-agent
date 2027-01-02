@@ -65,6 +65,7 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
   // A confirmation is for one preview only
   const [confirmedId, setConfirmedId] = useState<string>();
   const isBusy = isLoading || isPublishing;
+  const files = preview.items.filter(({ problem }) => !problem).flatMap((item) => item.files);
   const count = preview.items.filter(({ problem }) => !problem).length;
   const isConfirmed = !!preview.id && confirmedId === preview.id;
 
@@ -72,11 +73,13 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
     <div className="flex flex-col gap-4 p-6 text-sm text-gray-200">
       <div className="flex items-start gap-4">
         <div className="min-w-0">
-          <h2 id="pull-request-title" className="text-lg font-bold text-white">New pull request</h2>
-          <p className="break-words text-gray-400">
-            {preview.repository} · into {preview.baseBranch}
-            {preview.branch && <> · from <code>{preview.branch}</code></>}
-          </p>
+          <h2 id="pull-request-title" className="text-lg font-bold text-gray-50">New pull request</h2>
+          <dl className="mt-2 grid grid-cols-[8rem_1fr] gap-x-4 gap-y-1 break-words [&_dt]:text-gray-400">
+            <dt>Repository</dt><dd>{preview.repository}</dd>
+            {preview.branch && <><dt>Feature branch</dt><dd><code>{preview.branch}</code></dd></>}
+            <dt>Target branch</dt><dd><code>{preview.baseBranch}</code>, only through the pull request</dd>
+            {files.length > 0 && <><dt>Credentials</dt><dd>{files.some(({ secrets }) => secrets.length) ? <span className="text-red-300">Found, see below</span> : `None found in ${files.length} ${files.length === 1 ? 'file' : 'files'}`}</dd></>}
+          </dl>
         </div>
         <button onClick={onClose} disabled={isPublishing} className="ml-auto font-bold text-gray-300 underline">Close</button>
       </div>
@@ -92,8 +95,15 @@ export const PullRequestView = ({ preview, excluded, isLoading, isPublishing, er
 
       {preview.title && (
         <section>
-          <h3 className="font-bold text-white">{preview.title}</h3>
+          <h3 className="font-bold text-gray-50">{preview.title}</h3>
           <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-gray-700 bg-gray-900 p-3 text-xs text-gray-300">{preview.body}</pre>
+        </section>
+      )}
+
+      {preview.commitMessage && (
+        <section>
+          <h3 className="font-bold text-gray-50">Commit message</h3>
+          <pre className="mt-1 whitespace-pre-wrap break-words rounded-xl border border-gray-700 bg-gray-900 p-3 text-xs text-gray-300">{preview.commitMessage}</pre>
         </section>
       )}
 

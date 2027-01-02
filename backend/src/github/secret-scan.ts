@@ -73,10 +73,20 @@ function findTypedSecrets(code: string): { value: string; index: number }[] {
   return found;
 }
 
+/** Whether a setting or test data of this name holds a secret. */
+export const isSecretName = (name: string) => /PASS|PWD|SECRET|TOKEN|KEY|OTP|(?:^|_)PIN(?:_|$)/.test(name);
+
+/** Why a saved test must not be published, or undefined. */
+export function findCredentialProblem(contents: string[], known: string[]): string | undefined {
+  return contents.some((content) => findSecrets(content, known).length)
+    ? 'It contains a password or another credential, which must not be in GitHub. Generate it again to use the test data of the environment, or write testData("PASSWORD") in its place, then run it again'
+    : undefined;
+}
+
 /** Configured values that must never be published. Usernames are left out, because they are often ordinary words. */
 export function getKnownSecrets(env: NodeJS.ProcessEnv = process.env, token?: string): string[] {
   const secrets = Object.entries(env)
-    .filter(([name]) => /PASS|PWD|SECRET|TOKEN|KEY|OTP|(?:^|_)PIN(?:_|$)/.test(name) && /^(?:JIRA|GROQ|OPENAI|GITHUB|GH|LLM|(?:STAGE_|UAT_)?TEST_DATA)_/.test(name))
+    .filter(([name]) => isSecretName(name) && /^(?:JIRA|GROQ|OPENAI|GITHUB|GH|LLM|(?:STAGE_|UAT_)?TEST_DATA)_/.test(name))
     .map(([, value]) => value!);
   return [...secrets, token].filter((value): value is string => !!value);
 }

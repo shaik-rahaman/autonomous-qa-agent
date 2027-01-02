@@ -1,6 +1,7 @@
 import fs from 'fs';
 import Groq from 'groq-sdk';
 import path from 'path';
+import { findCredentialProblem } from '../../github/secret-scan';
 import { MCPClient } from '../../mcp/client';
 import { TestManagementProvider } from '../../providers/test-management.provider';
 import { resolvePwAiAgentsGeneratedDir } from '../../utils/repo-utils';
@@ -43,7 +44,7 @@ async function finish(job: GenerationJob) {
 }
 
 it('generates every test case once, and reads their shared page once', async () => {
-  const job = new GenerationJobs(provider).start([...KEYS, KEYS[0]], url);
+  const job = new GenerationJobs(provider).start('tester', [...KEYS, KEYS[0]], url);
   expect(await finish(job)).toEqual(['generated', 'generated', 'generated']);
   expect(job.status).toBe('completed');
   expect(readPage).toHaveBeenCalledTimes(1);
@@ -53,7 +54,7 @@ it('generates every test case once, and reads their shared page once', async () 
 it('tries again with the reasons, and carries on after a failure without saving anything for it', async () => {
   const bad = '### 1\nawait page.title();\n### 2\nawait page.title();';
   llm.mockResolvedValueOnce(bad).mockResolvedValueOnce(good).mockResolvedValueOnce(bad).mockResolvedValueOnce(bad);
-  const job = new GenerationJobs(provider).start(KEYS, url);
+  const job = new GenerationJobs(provider).start('tester', KEYS, url);
   expect(await finish(job)).toEqual(['generated', 'failed', 'generated']);
   expect(JSON.stringify(llm.mock.calls[1][0].messages)).toContain('must open');
   expect(job.items[1].error).toMatch(/rejected.*must open/);
@@ -63,7 +64,7 @@ it('tries again with the reasons, and carries on after a failure without saving 
 it('backs up a file that was edited, and only then', async () => {
   const jobs = new GenerationJobs(provider);
   const generate = async () => {
-    const job = jobs.start([KEYS[0]], url);
+    const job = jobs.start('tester', [KEYS[0]], url);
     await finish(job);
     return job.items[0].result!.backups;
   };
@@ -83,7 +84,7 @@ it('backs up a file that was edited, and only then', async () => {
 
 it('generates nothing when the page cannot be read', async () => {
   readPage.mockRejectedValue(new Error('net::ERR_NAME_NOT_RESOLVED'));
-  const job = new GenerationJobs(provider).start([KEYS[0]], url);
+  const job = new GenerationJobs(provider).start('tester', [KEYS[0]], url);
   expect(await finish(job)).toEqual(['failed']);
   expect(job.items[0].error).toMatch(/Could not read the page.*ERR_NAME_NOT_RESOLVED/);
   expect(llm).not.toHaveBeenCalled();
@@ -91,7 +92,7 @@ it('generates nothing when the page cannot be read', async () => {
 
 it('refuses a test case without steps', async () => {
   const story = { getTestCase: async (key: string) => ({ key, summary: 'Story', content: 'As a user I want a report.' }) } as any;
-  const job = new GenerationJobs(story).start([KEYS[0]], url);
+  const job = new GenerationJobs(story).start('tester', [KEYS[0]], url);
   await finish(job);
   expect(job.items[0].error).toMatch(/No test steps found/);
   expect(llm).not.toHaveBeenCalled();
@@ -99,18 +100,42 @@ it('refuses a test case without steps', async () => {
 
 it('explains a rate limit without the account details in it', async () => {
   llm.mockRejectedValue(Object.assign(new Error('429 organization org_123'), { status: 429, headers: {} }));
-  const job = new GenerationJobs(provider).start([KEYS[0]], url);
+  const job = new GenerationJobs(provider).start('tester', [KEYS[0]], url);
   await finish(job);
   expect(job.items[0].error).toBe('The LLM rate limit was reached. Wait a while, then retry');
 });
 
 it('stops after the current test case when cancelled', async () => {
   const jobs = new GenerationJobs(provider);
-  const job = jobs.start(KEYS, url);
+  const job = jobs.start('tester', KEYS, url);
   llm.mockImplementationOnce(async () => {
     jobs.cancel(job);
     return good;
   });
   expect(await finish(job)).toEqual(['generated', 'cancelled', 'cancelled']);
   expect(job.status).toBe('cancelled');
+});
+
+it('never copies a configured password from Jira into the files or to the LLM', async () => {
+  const steps = '1. Open the page\n2. Enter password "Zebra-4471"\n3. Enter the wrong password Zebra-4471x\nExpected Result: Home is shown';
+  const secretive = { getTestCase: async (key: string) => ({ key, summary: 'Sign in', content: steps }) } as unknown as TestManagementProvider;
+  const answer = (value: string) => `### 1\nawait page.goto("${url}");\n### 2\nawait page.getByLabel("Password").fill(${value});\n### 3\nawait page.getByLabel("Password").fill("Zebra-4471x");\n### 4\nawait expect(page.getByText("Home")).toBeVisible();`;
+  llm.mockResolvedValueOnce(answer('"<PASSWORD>"')).mockResolvedValueOnce(answer('testData("PASSWORD")'));
+  process.env.STAGE_TEST_DATA_PASSWORD = 'Zebra-4471';
+  try {
+    const job = new GenerationJobs(secretive).start('tester', [KEYS[0]], url, { name: 'STAGE', baseUrl: url });
+    expect(await finish(job)).toEqual(['generated']);
+    const { code, gherkin, testData } = job.items[0].result!;
+    expect(testData).toEqual(['PASSWORD']);
+    expect(gherkin).toContain('Enter password <PASSWORD>');
+    expect(code).toContain('fill(testData("PASSWORD"))');
+    // Another value is part of the test, and stays
+    expect(gherkin).toContain('wrong password Zebra-4471x');
+    const sent = JSON.stringify(llm.mock.calls);
+    for (const text of [code, gherkin, sent]) expect(text).not.toMatch(/Zebra-4471(?!x)/);
+    expect(llm.mock.calls[1][0].messages.pop().content).toContain('types "<PASSWORD>". Use testData("PASSWORD")');
+    expect(findCredentialProblem([gherkin.replace('Zebra-4471x', 'x')], ['Zebra-4471'])).toBeUndefined();
+  } finally {
+    delete process.env.STAGE_TEST_DATA_PASSWORD;
+  }
 });

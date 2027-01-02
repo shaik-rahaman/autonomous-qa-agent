@@ -12,6 +12,8 @@ import { healFailure, HealFailureInput } from "../agents/self-healing";
 import { classifyFailure, Failure } from "../execution/failure-classifier";
 import { readFailurePage, readRunReport } from "../execution/run-artifacts";
 import { isSelectorAsserted } from "../execution/spec-inspector";
+import { healSemanticLocator } from "../execution/semantic-healer";
+import { isLocatorAsserted, readFailedLocator, usesLocator } from "../execution/semantic-locator";
 import { extractFailedLocator, isValidSelector, unescapeQuotes, withoutCodeFrame } from "../agents/self-healing/error-parser";
 import { fastPathHeal } from "../agents/self-healing/fast-path-healer";
 import { findSelectorFix, saveSelectorFix } from "../self-healing/selector-store";
@@ -32,7 +34,7 @@ export interface LangChainOrchestrationResult extends ExecutionResult {
   /** Why this run failed */
   failure?: Failure;
   /** The run of the original script, when this is the run of a healed copy */
-  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string; copy?: ExecutionResult['healedCopy'] };
+  original?: { id: string; failure: Failure; originalSelector: string; newSelector: string; strategy: string; confidence?: number; copy?: ExecutionResult['healedCopy'] };
 }
 
 /**
@@ -232,7 +234,8 @@ function readStartUrl(testFile: string): string | undefined {
 export async function runWithLangChain(
   input: LangChainOrchestrationInput
 ): Promise<LangChainOrchestrationResult> {
-  const { testFile, variables, signal } = input;
+  const { testFile, variables, signal, project } = input;
+  const scriptPath = () => project?.scriptPath ?? scriptExecutor.resolveGeneratedTestPath(testFile);
   const targetUrl = input.targetUrl || readStartUrl(testFile) || "unknown";
 
   try {
@@ -284,7 +287,7 @@ Always follow this sequence:
 
     // Step 1: Run test for the first time (NO reuse of selectors on first run to avoid corrupted data)
     logger.info(`🧪 Step 1: Running test for first time...`);
-    result = await executorService.executeTest(testFile, { variables, signal });
+    result = await executorService.executeTest(testFile, { variables, signal, project });
     logger.info(`[Agent Decision] run_test returned: status=${result.status}, passed=${result.status === "passed"}`);
 
     if (result.status === "passed") {
@@ -326,7 +329,18 @@ Always follow this sequence:
       console.log(`[ORCHESTRATOR] Playwright Error:\n${result.stderr || result.stdout || '(no error captured)'}`);
       console.log(`[ORCHESTRATOR] lastReachedLocator from execution: ${(result as any).lastReachedLocator || 'N/A'}`);
       
-      try {
+      const semantic = readFailedLocator(failure.message);
+      if (semantic) failedSelector = semantic;
+      const notHealed = (reason: string) => ({ ...withoutHealing, failure: { ...failure, canHeal: false, message: `${failure.message}\nNot healed, because ${reason}.` } });
+      if (semantic) {
+        const code = fs.readFileSync(scriptPath(), "utf-8");
+        if (isLocatorAsserted(code, semantic)) return notHealed("a check in this test uses the same locator");
+        if (!usesLocator(code, semantic)) return notHealed("the locator is built in a helper or from several parts, so a person has to change it");
+      } else if (/(?:waiting for|strict mode violation:)\s+getBy/.test(failure.message)) {
+        return notHealed("the locator is built from several parts, so a person has to change it");
+      }
+
+      if (!semantic) try {
         // TASK 3: Check for navigation timeout
         const isNavigationTimeout = /page\.goto.*timeout|waitForURL.*timeout|navigation.*timeout/i.test(
           withoutCodeFrame(result.stderr + '\n' + result.stdout)
@@ -418,7 +432,7 @@ Always follow this sequence:
         console.log(`[ORCHESTRATOR] EXTRACTED_FAILED_LOCATOR: ${failedSelector}`);
 
         // A healed copy replaces every use of the selector, so it would change that check as well
-        if (isSelectorAsserted(fs.readFileSync(scriptExecutor.resolveGeneratedTestPath(testFile), "utf-8"), failedSelector)) {
+        if (isSelectorAsserted(fs.readFileSync(scriptPath(), "utf-8"), failedSelector)) {
           logger.warn(`⏭️  Not healed: a check in this test uses the same locator`);
           const message = `${failure.message}\nNot healed, because a check in this test uses the same locator.`;
           return { ...withoutHealing, failure: { ...failure, canHeal: false, message } };
@@ -477,7 +491,7 @@ Always follow this sequence:
       let fastPathCandidate: { selector: string; confidence: number } | null = null;
       try {
         const simpleSelectorPattern = /^(?:\[[^=]+=['"][^'"]+['"]\]|#[\w\-]+|\.[\w\-\.]+)$/;
-        if (failedSelector && simpleSelectorPattern.test(failedSelector)) {
+        if (!semantic && failedSelector && simpleSelectorPattern.test(failedSelector)) {
           fastPathCandidate = await fastPathHeal(failedSelector, targetUrl, undefined, failurePage);
           if (fastPathCandidate) console.log(`[ORCHESTRATOR] FastPath candidate: ${fastPathCandidate.selector} (confidence=${fastPathCandidate.confidence})`);
           else console.log('[ORCHESTRATOR] FastPath: no candidate found');
@@ -489,7 +503,11 @@ Always follow this sequence:
 
       // If fast path found a candidate, short-circuit without MCP/LLM
       let healData: any = null;
-      if (fastPathCandidate && fastPathCandidate.selector) {
+      if (semantic) {
+        const fix = await healSemanticLocator(semantic, failurePage, /strict mode violation/.test(failure.message));
+        if (!fix) return notHealed("no element on the page clearly stands for it");
+        healData = { fixed: true, newSelector: fix.locator, action: fix.strategy, confidence: fix.confidence };
+      } else if (fastPathCandidate && fastPathCandidate.selector) {
         healData = { fixed: true, newSelector: fastPathCandidate.selector, action: 'fast_path', confidence: fastPathCandidate.confidence };
         logger.info('[ORCHESTRATOR] FastPath success - skipping MCP/LLM');
       } else {
@@ -528,7 +546,7 @@ Always follow this sequence:
         } catch (e) {
           /* ignore */
         }
-        return withoutHealing;
+        return notHealed('no replacement for the locator was found');
       }
 
       if (healData.fixed && healData.newSelector) {
@@ -570,11 +588,13 @@ Always follow this sequence:
           originalSelector: failedSelector,
           newSelector: healData.newSelector,
           strategy: healData.action || 'automatic_healing',
+          confidence: typeof healData.confidence === 'number' ? healData.confidence : undefined,
         };
         const tRetryStart = Date.now();
         result = await executorService.executeTest(testFile, { 
           variables,
           signal,
+          project,
           overrideSelector: healData.newSelector,
           failedLocator: failedSelector,  // Pass the actual failed locator
         });

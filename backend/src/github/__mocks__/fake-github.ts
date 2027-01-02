@@ -20,7 +20,7 @@ export class FakeGitHub {
   trees = new Map<string, Map<string, string>>();
   commits = new Map<string, { tree: string; message: string; parents: string[] }>();
   branches = new Map<string, string>();
-  pulls: { number: number; state: string; title: string; body: string; head: string; base: string }[] = [];
+  pulls: { number: number; state: string; title: string; body: string; head: string; base: string; merged_at?: string; merged_by?: { login: string }; closed_at?: string }[] = [];
   requests: { method: string; path: string; authorization?: string }[] = [];
   /** By "POST /pulls". Each is used once */
   failures = new Map<string, Failure>();
@@ -105,6 +105,7 @@ export class FakeGitHub {
     });
     repo.post('/git/commits', (req, res) => res.status(201).json({ sha: this.commitTree(req.body.tree, req.body.message, req.body.parents) }));
     repo.post('/git/refs', (req, res) => {
+      if (!req.body.ref || !req.body.sha) return res.status(422).json({ message: 'Invalid request' });
       const branch = req.body.ref.replace('refs/heads/', '');
       if (this.branches.has(branch)) return res.status(422).json({ message: 'Reference already exists' });
       this.branches.set(branch, req.body.sha);
@@ -117,9 +118,11 @@ export class FakeGitHub {
       const open = this.pulls.filter((pull) => pull.state === 'open' && (!head || `owner:${pull.head}` === head));
       res.json(open.slice((+page - 1) * +size, +page * +size).map(show));
     });
+    repo.get('/pulls/:number', (req, res) => res.json(show(this.pulls.find((pull) => pull.number === +req.params.number)!)));
     repo.get('/pulls/:number/files', (req, res) => res.json(this.changes(this.pulls.find((pull) => pull.number === +req.params.number)!.head)));
     repo.post('/pulls', (req, res) => {
       const { head, base, title, body } = req.body;
+      if (!head || !base || !title) return res.status(422).json({ message: 'Invalid request' });
       if (this.pulls.some((pull) => pull.state === 'open' && pull.head === head)) return res.status(422).json({ message: 'Validation Failed', errors: [{ message: 'A pull request already exists' }] });
       const pull = { number: this.pulls.length + 1, state: 'open', title, body, head, base };
       this.pulls.push(pull);

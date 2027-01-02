@@ -39,32 +39,38 @@ export function buildCommitMessage(tests: PublishedTest[]): string {
   return [buildTitle(tests), '', ...lines].join('\n');
 }
 
-export function buildBody(tests: PublishedTest[]): string {
-  const count = (outcome: Evidence['outcome']) => tests.filter(({ evidence }) => evidence.outcome === outcome).length;
+/** Keeps three things apart: what Playwright reported, what healing changed, and what people decided. */
+export function buildBody(tests: PublishedTest[], publisher: string): string {
   const raw = (result: 'passed' | 'failed') => tests.reduce((sum, { evidence }) => sum + evidence.playwright[result], 0);
   const healed = tests.filter(({ evidence }) => evidence.review);
 
   return [
-    'Playwright tests generated from Jira test cases. A person checked these exact files before this pull request was created.',
+    `Playwright tests generated from Jira test cases. ${escapeMarkdown(publisher)} checked these exact files and confirmed this pull request.`,
     '',
-    '## Tests',
+    '## Execution results',
     '',
-    '| Jira | Test case | Outcome | Environment | Run | Script version |',
+    'What Playwright reported for the script version in this pull request.',
+    '',
+    '| Jira | Test case | Environment | Result | Run | Script version |',
     '|---|---|---|---|---|---|',
     ...tests.map(
       ({ issueKey, summary, evidence }) =>
-        `| ${issueKey} | ${escapeMarkdown(summary)} | ${getOutcomeLabel(evidence.outcome)} | ${evidence.environment || 'Not recorded'} | \`${evidence.runId}\` | \`${evidence.scriptHash.slice(0, 12)}\` |`
+        `| ${issueKey} | ${escapeMarkdown(summary)} | ${evidence.environment || 'Not recorded'} | Passed | \`${evidence.runId}\` | \`${evidence.scriptHash.slice(0, 12)}\` |`
     ),
     '',
-    '## Review outcomes',
+    `Playwright's raw count: ${raw('passed')} passed, ${raw('failed')} failed.${raw('failed') ? ' The failures are runs from before a healing.' : ''}`,
     '',
-    `- **Passed without healing:** ${count('passed')}`,
-    `- **Passed – Approved:** ${count('passed-approved')} (a person approved the healed locator)`,
-    ...(healed.length ? ['', ...healed.map(({ issueKey, evidence: { review } }) => `- ${issueKey}: healing approved by ${review!.actor === 'local' ? 'the local user' : escapeMarkdown(review!.actor)} on ${review!.approvedAt.slice(0, 10)}`)] : []),
+    '## Healing activity',
     '',
-    "## Playwright's raw result",
+    ...(healed.length
+      ? ['One locator was changed in each of these scripts after it was no longer found.', '', '| Jira | Failed run | Run of the healed copy |', '|---|---|---|', ...healed.map(({ issueKey, evidence: { review } }) => `| ${issueKey} | \`${review!.failedRunId}\` | \`${review!.healedRunId}\` |`)]
+      : ['None. No script in this pull request was healed.']),
     '',
-    `${raw('passed')} passed, ${raw('failed')} failed. This counts runs, including the failed run before a healing. It does not show whether a healing was approved.`,
+    '## Human review of healings',
+    '',
+    ...(healed.length
+      ? ['| Jira | Decision | Reviewer | Date |', '|---|---|---|---|', ...healed.map(({ issueKey, evidence: { review } }) => `| ${issueKey} | Approved | ${escapeMarkdown(review!.actor)} | ${review!.approvedAt.slice(0, 10)} |`)]
+      : ['Not needed, because nothing was healed.']),
     '',
     '## Files',
     '',

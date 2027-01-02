@@ -6,6 +6,9 @@ export interface Environment {
   baseUrl?: string;
   /** Why it cannot be used */
   problem?: string;
+  status?: 'ready' | 'incomplete' | 'not-set-up';
+  /** Names of settings without a value */
+  missing?: string[];
 }
 
 interface EnvironmentsState {

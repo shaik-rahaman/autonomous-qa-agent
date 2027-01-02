@@ -5,10 +5,13 @@
 import path from 'path';
 import ts from 'typescript';
 import { toRelativeUrl } from '../config/environments';
+import { isSemantic, preferredLocator } from '../execution/semantic-locator';
 import { mapUrls } from '../execution/spec-inspector';
 import { isCheck, TestStep } from '../jira/test-steps';
 import { DOMElement } from '../types';
 import { resolvePwAiAgentsGeneratedDir } from '../utils/repo-utils';
+import { PLACEHOLDER } from './stated-credentials';
+import { ProjectCode, ProjectContext } from './project-context';
 
 export interface SpecInput {
   key: string;
@@ -22,6 +25,8 @@ export interface SpecInput {
   elements: DOMElement[];
   /** LLM code by step number, starting at 1 */
   blocks: Map<number, string>;
+  /** Helpers, page objects and fixtures of the Playwright project */
+  project?: ProjectContext;
 }
 
 export interface SpecResult {
@@ -46,6 +51,7 @@ export function buildSpec(input: SpecInput): SpecResult {
   const { key, summary, url, baseUrl, steps, blocks } = input;
   const problems: string[] = [];
   const testData = new Set<string>();
+  const reused = new Set<ProjectCode>();
   const unconfirmedSteps: number[] = [];
 
   steps.forEach((step, index) => {
@@ -57,24 +63,33 @@ export function buildSpec(input: SpecInput): SpecResult {
     const syntaxError = findSyntaxError(block);
     if (syntaxError) return report(`syntax error: ${syntaxError}`);
 
-    const unconfirmed = checkBlock(block, step, number, input, report, testData);
+    const unconfirmed = checkBlock(block, step, number, input, report, testData, reused);
     if (unconfirmed) unconfirmedSteps.push(number);
   });
+  const missing = findMissingSignIn(input, reused.size > 0);
+  if (missing) problems.push(missing);
   for (const number of blocks.keys()) {
     if (number < 1 || number > steps.length) problems.push(`Step ${number} does not exist in Jira`);
   }
 
-  const title = (step: TestStep, index: number) =>
-    JSON.stringify(`${index + 1}. ${step.kind === 'expected' ? 'Expected result: ' : ''}${step.text}`);
-  const body = steps.map((step, index) => {
+  const title = (step: TestStep, index: number) => `${index + 1}. ${step.kind === 'expected' ? 'Expected result: ' : ''}${step.text}`;
+  const parts: { titles: string[]; code: string; isCheck: boolean }[] = [];
+  steps.forEach((step, index) => {
     const block = (blocks.get(index + 1) || '').trim();
     // The same script then runs in every environment
-    const lines = (baseUrl ? mapUrls(block, (address) => toRelativeUrl(address, baseUrl)) : block).split('\n');
-    return [`  await test.step(${title(step, index)}, async () => {`, ...lines.map((line) => (line.trim() ? `    ${line}` : '')), '  });'].join('\n');
+    const code = baseUrl ? mapUrls(block, (address) => toRelativeUrl(address, baseUrl)) : block;
+    const previous = parts[parts.length - 1];
+    // Jira often states one result twice. It is checked once, under both texts
+    if (previous?.isCheck && isCheck(step) && previous.code === code) previous.titles.push(title(step, index));
+    else parts.push({ titles: [title(step, index)], code, isCheck: isCheck(step) });
   });
+  const body = parts.map(({ titles, code }) =>
+    [`  await test.step(${JSON.stringify(titles.join(' / '))}, async () => {`, ...code.split('\n').map((line) => (line.trim() ? `    ${line}` : '')), '  });'].join('\n')
+  );
   const code = [
-    'import { test, expect } from "@playwright/test";',
+    `import { test, expect } from ${JSON.stringify(input.project?.fixtures?.importPath || '@playwright/test')};`,
     ...(testData.size ? ['import { testData } from "@helpers/test-data";'] : []),
+    ...buildImports(reused),
     '',
     `// Generated from ${key} for ${url.replace(/[\r\n]/g, '')}`,
     `test(${JSON.stringify(`${key}: ${summary}`)}, async ({ page }) => {`,
@@ -87,14 +102,41 @@ export function buildSpec(input: SpecInput): SpecResult {
   return { code, problems, testData: [...testData].sort(), unconfirmedSteps };
 }
 
+/** "Login to the application" is easily written as only opening the page, and every later step then fails. */
+function findMissingSignIn({ steps, blocks, elements }: SpecInput, usesProjectCode: boolean): string | undefined {
+  if (usesProjectCode || !elements.some(({ type }) => type === 'password')) return undefined;
+  const index = steps.findIndex(({ kind, text }) => kind === 'action' && /\b(log|sign)[\s-]?in(to)?\b/i.test(text));
+  // Typing and clicking have steps of their own
+  if (index < 0 || steps.some(({ text }) => /password|credential/i.test(text))) return undefined;
+  const typed = [...blocks].filter(([number]) => number <= index + 1).map(([, code]) => code.match(/\.(fill|pressSequentially|type)\(/g)?.length || 0);
+  return typed.reduce((sum, count) => sum + count, 0) < 2 ? `Step ${index + 1}: it must sign in, by filling in the username and the password and pressing the button` : undefined;
+}
+
+function buildImports(reused: Set<ProjectCode>): string[] {
+  const byPath = new Map<string, string[]>();
+  for (const { name, importPath } of reused) byPath.set(importPath, [...(byPath.get(importPath) || []), name]);
+  return [...byPath].sort().map(([from, names]) => `import { ${names.sort().join(', ')} } from ${JSON.stringify(from)};`);
+}
+
+/** Why a CSS selector should not be used, when the page offers something more stable. */
+function findBrittle(selector: string, elements: DOMElement[]): string | undefined {
+  if (/^\s*(\/\/|\.\.|\(\/\/|xpath=)/.test(selector)) return 'XPath is not allowed. Use getByRole, getByLabel or getByPlaceholder';
+  // IDs and name attributes rarely change. Classes and positions often do
+  if (/[#[]/.test(selector)) return undefined;
+  const element = elements.find((candidate) => candidate.selector === selector);
+  const better = element && preferredLocator(element, elements);
+  return better && isSemantic(better) ? `use page.${better} instead of ${selector}` : undefined;
+}
+
 /** Returns whether the block uses an element that is not on the inspected page. */
 function checkBlock(
   block: string,
   step: TestStep,
   number: number,
-  { url, baseUrl, steps, summary, notes, elements }: SpecInput,
+  { url, baseUrl, steps, summary, notes, elements, project }: SpecInput,
   report: (problem: string) => void,
-  testData: Set<string>
+  testData: Set<string>,
+  reused: Set<ProjectCode>
 ): boolean {
   const source = parse(block);
   const jiraText = [summary, notes, ...steps.map((s) => s.text)].join('\n').toLowerCase();
@@ -102,6 +144,9 @@ function checkBlock(
   let opensUrl = false;
   let checksPage = false;
   let unconfirmed = false;
+  const available = new Map([...(project?.helpers || []), ...(project?.pageObjects || [])].map((code) => [code.name, code]));
+  /** Variables that hold a page object */
+  const pageObjects = new Set<string>();
 
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && FORBIDDEN.has(node.text)) report(`"${node.text}" is not allowed`);
@@ -115,7 +160,16 @@ function checkBlock(
       report('patterns must not contain the host name, because it differs between environments');
     }
 
+    if (ts.isIdentifier(node) && available.has(node.text) && (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) && node.parent.expression === node) {
+      reused.add(available.get(node.text)!);
+      if (ts.isNewExpression(node.parent) && ts.isVariableDeclaration(node.parent.parent)) pageObjects.add(node.parent.parent.name.getText());
+    }
+
     if (ts.isCallExpression(node)) {
+      const root = node.expression.getText(source).split(/[.(]/)[0];
+      // Project code may type its arguments, so they follow the rule for typed values
+      if (pageObjects.has(root)) usesPage = true;
+      if (pageObjects.has(root) || available.has(root)) node.arguments.filter((argument) => argument.getText(source) !== 'page').forEach((argument) => checkInput(argument));
       const method = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : '';
       const onPage = ts.isPropertyAccessExpression(node.expression) && node.expression.expression.getText(source) === 'page';
       const name = ts.isIdentifier(node.expression) ? node.expression.text : '';
@@ -124,6 +178,11 @@ function checkBlock(
       if (onPage && (INPUT_METHODS.has(method) || method === 'click')) report(`use a locator, not page.${method}()`);
       if (!onPage && INPUT_METHODS.has(method)) checkInput(node.arguments[0]);
       if (LOCATOR_METHODS.has(method) && !isOnPage(node, method, elements)) unconfirmed = true;
+
+      if (method === 'locator' && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
+        const brittle = findBrittle(node.arguments[0].text, elements);
+        if (brittle) report(brittle);
+      }
 
       if (onPage && method === 'goto') {
         const target = node.arguments[0];
@@ -152,7 +211,9 @@ function checkBlock(
       }
       if (ts.isStringLiteralLike(node)) {
         isKnown = true;
-        if (!jiraText.includes(node.text.toLowerCase())) report(`types "${node.text}", which is not in Jira. Use testData("NAME")`);
+        const placeholder = node.text.match(PLACEHOLDER);
+        if (placeholder) report(`types "${node.text}". Use testData("${placeholder[1]}")`);
+        else if (!jiraText.includes(node.text.toLowerCase())) report(`types "${node.text}", which is not in Jira. Use testData("NAME")`);
         return;
       }
       if (ts.isTemplateExpression(node)) report('typed values cannot be built from templates');
@@ -205,7 +266,12 @@ function isOnPage(call: ts.CallExpression, method: string, elements: DOMElement[
   if (!wanted) return false;
 
   const matches = textMatcher(wanted);
-  return elements.some((el) => matches((method === 'getByPlaceholder' ? el.placeholder : el.name) || ''));
+  const textOf = (el: DOMElement) => {
+    if (method === 'getByPlaceholder') return el.placeholder;
+    if (method === 'getByLabel') return el.label || el.name;
+    return method === 'getByTestId' ? el.testId : el.name;
+  };
+  return elements.some((el) => matches(textOf(el) || ''));
 }
 
 function textMatcher(node: ts.Node): (text: string) => boolean {
@@ -225,7 +291,7 @@ function textMatcher(node: ts.Node): (text: string) => boolean {
 const sourceFiles = new Map<string, ts.SourceFile | undefined>();
 
 /** Compiles the spec against the real Playwright project, which catches unknown methods and variables. */
-function typeErrors(code: string, key: string): string[] {
+export function typeErrors(code: string, key: string): string[] {
   const fileName = path.join(GENERATED_DIR, 'scripts', `${key}.spec.ts`);
   const config = ts.readConfigFile(path.join(FRAMEWORK_DIR, 'tsconfig.json'), ts.sys.readFile);
   const { options } = ts.parseJsonConfigFileContent(config.config, { ...ts.sys, readDirectory: () => [] }, FRAMEWORK_DIR);

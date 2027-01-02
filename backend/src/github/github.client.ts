@@ -24,6 +24,8 @@ export interface PullRequest {
   branch: string;
 }
 
+export type PullRequestState = 'open' | 'merged' | 'closed';
+
 export interface TreeFile {
   path: string;
   content: string;
@@ -91,12 +93,39 @@ export class GitHubClient {
     return (await this.list(`/pulls?state=open&base=${BASE_BRANCH}${head}`)).map(toPullRequest);
   }
 
+  /** Whether it was merged or closed, when, and by whom if GitHub says so. */
+  async getPullRequestState(number: number): Promise<{ state: PullRequestState; at?: string; by?: string }> {
+    const data = await this.call('get', `/pulls/${number}`);
+    if (data.merged_at) return { state: 'merged', at: data.merged_at, by: data.merged_by?.login };
+    return data.state === 'closed' ? { state: 'closed', at: data.closed_at } : { state: 'open' };
+  }
+
   async listPullRequestFiles(number: number): Promise<string[]> {
     return (await this.list(`/pulls/${number}/files?`)).map((file) => file.filename);
   }
 
   async createPullRequest(branch: string, title: string, body: string): Promise<PullRequest> {
     return toPullRequest(await this.call('post', '/pulls', { title, body, head: branch, base: BASE_BRANCH }));
+  }
+
+  /**
+   * What the token may not do. An empty request creates nothing: GitHub rejects it as invalid (422)
+   * when the token has the permission, and as forbidden when it has not.
+   */
+  async findMissingPermissions(): Promise<string[]> {
+    await this.call('get', `/git/ref/heads/${BASE_BRANCH}`);
+    const missing: string[] = [];
+    for (const [permission, url] of [['Contents', '/git/refs'], ['Pull requests', '/pulls']]) {
+      try {
+        await this.call('post', url, {});
+        throw new GitHubApiError('GitHub gave an unexpected answer, so the access could not be checked', 0);
+      } catch (error) {
+        const status = error instanceof GitHubApiError ? error.status : 0;
+        if (status === 403 || status === 404) missing.push(permission);
+        else if (status !== 422) throw error;
+      }
+    }
+    return missing;
   }
 
   private async list(path: string): Promise<any[]> {
@@ -119,15 +148,24 @@ export class GitHubClient {
     }
     if (response.status >= 200 && response.status < 300) return response.data;
     if (allowed.includes(response.status)) return undefined;
-    throw new GitHubApiError(describe(response), response.status);
+    throw new GitHubApiError(describe(response), isLimited(response) ? 429 : response.status);
   }
 }
 
 const toPullRequest = (data: any): PullRequest => ({ number: data.number, url: data.html_url, branch: data.head?.ref });
 
-function describe({ status, data, headers }: { status: number; data: any; headers: any }): string {
-  const isLimited = status === 429 || headers['retry-after'] || headers['x-ratelimit-remaining'] === '0';
-  if (isLimited && (status === 403 || status === 429)) return 'GitHub is limiting requests. Wait a few minutes, then try again';
+interface Answer {
+  status: number;
+  data: any;
+  headers: any;
+}
+
+const isLimited = ({ status, headers }: Answer): boolean =>
+  status === 429 || (status === 403 && (!!headers['retry-after'] || headers['x-ratelimit-remaining'] === '0'));
+
+function describe(answer: Answer): string {
+  const { status, data } = answer;
+  if (isLimited(answer)) return 'GitHub is limiting requests. Wait a few minutes, then try again';
   if (status === 401) return 'GitHub did not accept the token. Check whether GITHUB_TOKEN in backend/.env has expired';
   if (status === 403) return 'The token may not do this. It needs "Contents" and "Pull requests" with read and write access';
   if (status === 404) return 'GitHub did not find this, or the token has no access to the repository';

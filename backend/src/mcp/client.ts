@@ -55,6 +55,149 @@ export class MCPClient {
     }
   }
 
+  /** The elements a person can use, and with content also headings and tables. Never what fields or tables contain. */
+  private async readElements(withContent = false): Promise<DOMElement[]> {
+    return this.page!.evaluate((withContent) => {
+      const result: any[] = [];
+
+      const selectors = [
+        ...(withContent ? ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', '[role="table"]', '[role="grid"]'] : []),
+        // include bare input to catch inputs without explicit type attribute
+        'input',
+        'input[type="text"]',
+        'input[type="email"]',
+        'input[type="password"]',
+        'input[type="number"]',
+        'input[type="tel"]',
+        'textarea',
+        'button',
+        'select',
+        'a[href]',
+        '[role="button"]',
+        '[role="link"]',
+        '[role="menuitem"]',
+        '[data-testid]',
+      ];
+
+      function generateSelector(el: HTMLElement): string {
+        // Try ID first
+        if (el.id && !el.id.match(/^[0-9]/))  {
+          return `#${el.id}`;
+        }
+
+        // Try name attribute
+        if ((el as HTMLInputElement).name) {
+          return `[name="${(el as HTMLInputElement).name}"]`;
+        }
+
+        // Try type + placeholder
+        if ((el as HTMLInputElement).type && (el as HTMLInputElement).placeholder) {
+          return `${el.tagName.toLowerCase()}[type="${(el as HTMLInputElement).type}"][placeholder="${(el as HTMLInputElement).placeholder}"]`;
+        }
+
+        // Try CSS classes
+        if (el.className) {
+          const classes = el.className
+            .split(' ')
+            .filter((c: string) => c && !c.includes('ng-') && !c.includes('react'))
+            .slice(0, 3)
+            .join('.');
+          if (classes) {
+            return `.${classes}`;
+          }
+        }
+
+        // Try aria-label
+        if (el.getAttribute('aria-label')) {
+          return `[aria-label="${el.getAttribute('aria-label')}"]`;
+        }
+
+        // Fallback
+        return el.tagName.toLowerCase();
+      }
+
+      // Many pages put a label next to its field without connecting the two
+      function findNearLabel(el: HTMLElement): { text: string; selector: string } | undefined {
+        const fields = 'input, select, textarea';
+        if (!el.matches(fields) || ['checkbox', 'radio', 'submit', 'button'].includes((el as HTMLInputElement).type)) return undefined;
+        const tag = el.tagName.toLowerCase();
+        for (let box = el.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
+          if (box.querySelectorAll(fields).length > 1) return undefined;
+          const text = box.querySelector('label')?.textContent?.trim() || '';
+          const className = Array.from(box.classList).find((name) => /^[A-Za-z][\w-]*$/.test(name));
+          if (!text || text.length > 60 || !className) continue;
+          const same = Array.from(document.querySelectorAll(`.${className}`)).filter((other) => other.textContent?.toLowerCase().includes(text.toLowerCase()) && other.querySelector(tag));
+          if (same.length === 1) return { text, selector: `.${className}:has-text("${text.replace(/["\\]/g, '\\$&')}") ${tag}` };
+        }
+        return undefined;
+      }
+
+      {
+        // One query, so that an element matching several selectors is listed once
+        document.querySelectorAll(selectors.join(',')).forEach((el: Element) => {
+          const htmlEl = el as HTMLElement;
+          // Skip hidden elements
+          if (htmlEl.offsetParent === null || htmlEl.style.display === 'none') return;
+
+          let elementSelector = generateSelector(htmlEl);
+          const near = document.querySelectorAll(elementSelector).length === 1 ? undefined : findNearLabel(htmlEl);
+          if (near) elementSelector = near.selector;
+          // What is typed in a field or listed in a table can be personal, so it is not read
+          const isTable = el.tagName === 'TABLE' || ['table', 'grid'].includes(el.getAttribute('role') || '');
+          const buttonText = ['submit', 'button', 'reset'].includes((el as HTMLInputElement).type) ? (el as HTMLInputElement).value : '';
+          const name = near?.text || (isTable ? el.getAttribute('aria-label') || 'table' : htmlEl.textContent?.trim()) || (el as HTMLInputElement).placeholder || buttonText || (el as HTMLInputElement).name || el.getAttribute('aria-label') || el.tagName;
+
+          result.push({
+            name: (name as string).substring(0, 100),
+            selector: elementSelector,
+            role: el.getAttribute('role') || el.tagName.toLowerCase(),
+            placeholder: (el as HTMLInputElement).placeholder || null,
+            type: (el as HTMLInputElement).type || null,
+            label: Array.from((el as HTMLInputElement).labels || []).map((label) => label.textContent?.trim()).join(' ').trim().slice(0, 100) || el.getAttribute('aria-label') || null,
+            testId: el.getAttribute('data-testid') || null,
+            href: el.tagName === 'A' ? (el as HTMLAnchorElement).href : undefined,
+            visible: true,
+          });
+        });
+      }
+
+      return result.slice(0, withContent ? 100 : 50);
+    }, withContent);
+  }
+
+  /** The page that is open now. */
+  async readOpenPage(): Promise<DOMResponse> {
+    const url = this.page!.url();
+    const title = await this.page!.title();
+    return { url, title, elements: await this.readElements(true), pageType: this.detectPageType(title, url) };
+  }
+
+  /** Opens another address in the same session, so a sign-in is kept. */
+  async follow(url: string): Promise<DOMResponse> {
+    await this.page!.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await this.settle();
+    return this.readOpenPage();
+  }
+
+  /** Signs in on the open page. Returns whether its sign-in form is gone. Tried once, because more attempts could lock the account. */
+  async signIn(username: string, password: string): Promise<boolean> {
+    const secret = this.page!.locator('input[type="password"]:visible');
+    if ((await secret.count()) !== 1) return false;
+    const user = this.page!.locator('input:visible:not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])');
+    if ((await user.count()) !== 1) return false;
+    await user.fill(username);
+    await secret.fill(password);
+    await secret.press('Enter');
+    const isGone = await secret.waitFor({ state: 'hidden', timeout: 15_000 }).then(() => true, () => false);
+    if (isGone) await this.settle();
+    return isGone;
+  }
+
+  private async settle(): Promise<void> {
+    await this.page!.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
+    await this.page!.waitForTimeout(500);
+  }
+
   /**
    * Get real DOM from current page using Playwright
    */
@@ -98,86 +241,7 @@ export class MCPClient {
       }
 
       // Extract real interactive elements from page
-      const elements: DOMElement[] = await this.page!.evaluate(() => {
-        const result: any[] = [];
-
-        // Get all interactive elements
-        const selectors = [
-          // include bare input to catch inputs without explicit type attribute
-          'input',
-          'input[type="text"]',
-          'input[type="email"]',
-          'input[type="password"]',
-          'input[type="number"]',
-          'input[type="tel"]',
-          'textarea',
-          'button',
-          'select',
-          'a[href]',
-          '[role="button"]',
-          '[role="link"]',
-          '[role="menuitem"]',
-        ];
-
-        function generateSelector(el: HTMLElement): string {
-          // Try ID first
-          if (el.id && !el.id.match(/^[0-9]/))  {
-            return `#${el.id}`;
-          }
-
-          // Try name attribute
-          if ((el as HTMLInputElement).name) {
-            return `[name="${(el as HTMLInputElement).name}"]`;
-          }
-
-          // Try type + placeholder
-          if ((el as HTMLInputElement).type && (el as HTMLInputElement).placeholder) {
-            return `${el.tagName.toLowerCase()}[type="${(el as HTMLInputElement).type}"][placeholder="${(el as HTMLInputElement).placeholder}"]`;
-          }
-
-          // Try CSS classes
-          if (el.className) {
-            const classes = el.className
-              .split(' ')
-              .filter((c: string) => c && !c.includes('ng-') && !c.includes('react'))
-              .slice(0, 3)
-              .join('.');
-            if (classes) {
-              return `.${classes}`;
-            }
-          }
-
-          // Try aria-label
-          if (el.getAttribute('aria-label')) {
-            return `[aria-label="${el.getAttribute('aria-label')}"]`;
-          }
-
-          // Fallback
-          return el.tagName.toLowerCase();
-        }
-
-        selectors.forEach((selector) => {
-          document.querySelectorAll(selector).forEach((el: Element) => {
-            const htmlEl = el as HTMLElement;
-            // Skip hidden elements
-            if (htmlEl.offsetParent === null || htmlEl.style.display === 'none') return;
-
-            const elementSelector = generateSelector(htmlEl);
-            const name = htmlEl.textContent?.trim() || (el as HTMLInputElement).placeholder || (el as HTMLInputElement).value || (el as HTMLInputElement).name || el.getAttribute('aria-label') || el.tagName;
-
-            result.push({
-              name: (name as string).substring(0, 100),
-              selector: elementSelector,
-              role: el.getAttribute('role') || el.tagName.toLowerCase(),
-              placeholder: (el as HTMLInputElement).placeholder || null,
-              type: (el as HTMLInputElement).type || null,
-              visible: true,
-            });
-          });
-        });
-
-        return result.slice(0, 50); // Limit to 50 elements
-      });
+      const elements = await this.readElements();
 
       // Diagnostic: log each extracted element for visibility
       // Also surface explicit input diagnostics so we can trace missing inputs

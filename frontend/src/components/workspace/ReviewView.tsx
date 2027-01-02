@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ReviewDetails, ReviewEvent, ReviewStatus } from '@/hooks/useReviews';
+import { describeConfidence, describeStrategy } from '@/utils/healing';
 import { DiffView } from './DiffView';
 
 export const REVIEW_STATUS: Record<ReviewStatus, { label: string; color: string }> = {
@@ -18,17 +19,22 @@ const ACTION: Record<ReviewEvent['action'], string> = {
   superseded: 'Replaced by a newer run',
 };
 
+/** Records from before accounts existed, or changed outside the app. They do not count as evidence. */
+export const UNVERIFIED = ' · Unverified record';
+
+// "local" is in records from before accounts existed
 export const ACTOR: Record<string, string> = { local: 'Local user', system: 'System' };
 
 interface ReviewViewProps {
   review: ReviewDetails;
+  canDecide: boolean;
   isDeciding: boolean;
   error: string | null;
   onDecide: (decision: 'approve' | 'reject', comment: string) => void;
   onClose: () => void;
 }
 
-export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: ReviewViewProps) => {
+export const ReviewView = ({ review, canDecide, isDeciding, error, onDecide, onClose }: ReviewViewProps) => {
   const [comment, setComment] = useState('');
   const isPending = review.status === 'pending';
   const reports = [
@@ -40,7 +46,7 @@ export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: Rev
     <div className="flex flex-col gap-4 p-6 text-sm text-gray-200">
       <div className="flex items-start gap-4">
         <div className="min-w-0">
-          <h2 id="review-title" className="text-lg font-bold text-white break-words">
+          <h2 id="review-title" className="text-lg font-bold text-gray-50 break-words">
             Healed script: {review.issueKey || review.fileName}
           </h2>
           <p className="text-gray-400">
@@ -52,7 +58,7 @@ export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: Rev
       </div>
 
       <section>
-        <h3 className="font-bold text-white">Why the saved script failed</h3>
+        <h3 className="font-bold text-gray-50">Why the saved script failed</h3>
         <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs text-red-300">{review.failure}</pre>
         {reports.map(({ label, url }) => (
           <a key={label} href={url} target="_blank" rel="noreferrer" className="mr-4 text-xs font-bold text-blue-400 underline">{label}</a>
@@ -60,20 +66,22 @@ export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: Rev
       </section>
 
       <section>
-        <h3 className="font-bold text-white">Change to the saved script</h3>
+        <h3 className="font-bold text-gray-50">Change to the saved script</h3>
+        <p className="mb-2 text-gray-400">Confidence: {describeConfidence(review.confidence)}{review.strategy && ` · ${describeStrategy(review.strategy)}`}</p>
         <DiffView diff={review.diff} />
       </section>
 
       {error && <p role="alert" className="rounded-xl border border-red-700 bg-red-900/30 p-3 text-red-300 break-words">{error}</p>}
 
-      {isPending && (
+      {isPending && !canDecide && <p className="text-gray-400">A reviewer or an administrator decides on this healing.</p>}
+      {isPending && canDecide && (
         <section className="flex flex-col gap-3">
           <p className="text-gray-300">
             Check in the healed run’s report that <code>{review.newSelector}</code> is the element this step means. Approving replaces the
             saved script and keeps the old one as a backup. Rejecting changes nothing.
           </p>
           {review.obstacle && <p className="text-yellow-400">This cannot be approved: {review.obstacle}.</p>}
-          <label className="flex flex-col gap-1.5 font-bold text-white">
+          <label className="flex flex-col gap-1.5 font-bold text-gray-50">
             Comment
             <textarea
               value={comment}
@@ -104,7 +112,7 @@ export const ReviewView = ({ review, isDeciding, error, onDecide, onClose }: Rev
       )}
 
       <section>
-        <h3 className="font-bold text-white">Audit trail</h3>
+        <h3 className="font-bold text-gray-50">Audit trail</h3>
         <ol className="mt-1 flex flex-col gap-1.5 text-xs text-gray-300">
           {review.history.map((entry, i) => (
             <li key={i} className="break-words">

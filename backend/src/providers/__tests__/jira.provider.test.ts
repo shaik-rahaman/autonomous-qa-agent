@@ -47,7 +47,7 @@ describe('applications', () => {
     const issue = (value: unknown) => ({ key: 'GEN-1', fields: { customfield_50: value } });
     jira({ '/field': [select], '/search/jql': { issues: [issue({ value: 'Web' }), issue({ value: 'App' }), issue([{ value: 'Web' }])] } });
     expect(await provider.listApplications('GEN')).toEqual({ configured: true, values: ['App', 'Web'] });
-    expect(jql()).toBe('project = "GEN" AND (labels = "test-case") AND cf[50] IS NOT EMPTY');
+    expect(jql()).toBe('project = "GEN" AND cf[50] IS NOT EMPTY');
   });
 
   it.each([
@@ -64,20 +64,42 @@ describe('applications', () => {
 describe('test cases', () => {
   const issue = { key: 'GEN-28', fields: { summary: 'Login', status: { name: 'To Do' }, priority: { name: 'High' }, components: [{ name: 'Auth' }] } };
 
-  it('are the issues with the test-case label', async () => {
-    jira({ '/search/jql': { issues: [issue] } });
-    expect(await provider.listTestCases({ projectKey: 'GEN' })).toEqual({
-      testCases: [{ key: 'GEN-28', summary: 'Login', status: 'To Do', priority: 'High', modules: ['Auth'] }],
-      truncated: false,
+  it('are all issues of the project, whatever their labels, with their steps counted', async () => {
+    const withSteps = { ...issue, fields: { ...issue.fields, issuetype: { name: 'Story' }, description: '1. Open the page\n2. Log in\nExpected Result: The dashboard is shown' } };
+    jira({ '/search/jql': { issues: [withSteps, { ...issue, key: 'GEN-29' }] } });
+    const { testCases, truncated } = await provider.listTestCases({ projectKey: 'GEN' });
+    expect(truncated).toBe(false);
+    expect(testCases[0]).toMatchObject({ key: 'GEN-28', summary: 'Login', status: 'To Do', priority: 'High', modules: ['Auth'], type: 'Story', stepCount: 3, isReady: true });
+    expect(testCases[0].description).toContain('Log in');
+    expect(testCases[1]).toMatchObject({ key: 'GEN-29', description: '', stepCount: 0, isReady: false });
+    expect(jql()).toBe('project = "GEN" ORDER BY key ASC');
+  });
+
+  it('say why one has no steps, which application it belongs to, and where it is', async () => {
+    process.env.JIRA_APPLICATION_FIELD = 'Application';
+    process.env.JIRA_URL = 'https://jira.test/';
+    const withText = (key: string, description: string, application?: object) => ({ ...issue, key, fields: { ...issue.fields, description, customfield_50: application } });
+    jira({ '/field': [select], '/search/jql': { issues: [withText('GEN-1', 'As a user I want to log in', { value: 'Web' }), withText('GEN-2', ''), withText('GEN-3', 'Expected: The page opens'), withText('GEN-4', '1. Open the page')] } });
+    const { testCases } = await provider.listTestCases({ projectKey: 'GEN' });
+    expect(testCases.map(({ problem }) => problem)).toEqual(['The description has no numbered or bulleted steps', 'The description is empty', 'It lists expected results, but no steps to do', undefined]);
+    expect(testCases[0]).toMatchObject({ applications: ['Web'], isReady: false, url: 'https://jira.test/browse/GEN-1' });
+    expect(testCases[3]).toMatchObject({ applications: [], isReady: true });
+  });
+
+  it('are read from every page of results', async () => {
+    get.mockImplementation(async (_path, { params }) => {
+      const page = Number(params.nextPageToken || 0);
+      return ok({ issues: Array.from({ length: 100 }, (_, i) => ({ ...issue, key: `GEN-${page * 100 + i}` })), nextPageToken: page < 6 ? `${page + 1}` : undefined });
     });
-    expect(jql()).toBe('project = "GEN" AND (labels = "test-case") ORDER BY key ASC');
+    const { testCases, truncated } = await provider.listTestCases({ projectKey: 'GEN' });
+    expect([new Set(testCases.map(({ key }) => key)).size, truncated]).toEqual([700, false]);
   });
 
   it('can be filtered by application and module, with quotes escaped', async () => {
     process.env.JIRA_APPLICATION_FIELD = 'Application';
     jira({ '/field': [select], '/search/jql': { issues: [] } });
     await provider.listTestCases({ projectKey: 'GEN', application: 'Web', module: 'a" OR project = "X' });
-    expect(jql()).toBe('project = "GEN" AND (labels = "test-case") AND cf[50] = "Web" AND component = "a\\" OR project = \\"X" ORDER BY key ASC');
+    expect(jql()).toBe('project = "GEN" AND cf[50] = "Web" AND component = "a\\" OR project = \\"X" ORDER BY key ASC');
   });
 
   it('can be identified by other JQL', async () => {
@@ -92,7 +114,7 @@ describe('test cases', () => {
       ok({ issues: Array.from({ length: params.maxResults }, () => issue), nextPageToken: `${params.nextPageToken || ''}x` })
     );
     const list = await provider.listTestCases({ projectKey: 'GEN' });
-    expect(list.testCases).toHaveLength(500);
+    expect(list.testCases).toHaveLength(5000);
     expect(list.truncated).toBe(true);
   });
 

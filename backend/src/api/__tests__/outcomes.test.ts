@@ -49,7 +49,7 @@ const addReview = (healedRunId: string, status: ReviewStatus): Review => {
 };
 
 beforeAll(async () => {
-  const items = CASES.map(([status, healed, review], i) => {
+  const items: any[] = CASES.map(([status, healed, review], i) => {
     const id = runId(i);
     const { reportDir } = getRunArtifacts(id)!;
     fs.mkdirSync(reportDir, { recursive: true });
@@ -59,6 +59,9 @@ beforeAll(async () => {
     const run = { runId: id, status };
     return { key: `GEN-${i}`, status, reviewId, original: healed ? { runId: 'r0', status: 'failed' } : run, healed: healed ? run : undefined };
   });
+  items[1].original = { runId: runId(1), status: 'failed', failure: { category: 'assertion', message: 'Expected 2' } };
+  items[2].original.failure = { category: 'locator', message: 'waiting for #a' };
+  Object.assign(items[2].healed, { originalSelector: '#a', newSelector: '#b', strategy: 'fast_path', confidence: 0.9 });
   new JobStore(folder).save({ id: jobId, type: 'execute', actor: 'local', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(), status: 'completed', environment: 'STAGE', items } as any);
 
   const app = express().use(express.json()).use('/report', createReportRouter(reviews)).use('/api', routes).use('/api', createJobRouter(new JobStore(folder), reviews));
@@ -102,10 +105,19 @@ it('counts run statuses and reviews apart in the history', async () => {
   expect(job.outcomes).toEqual(Object.fromEntries(CASES.map(([, , , outcome]) => [outcome, 1])));
 });
 
+it('lists what healing did, and leaves a failed check alone', async () => {
+  const { withoutHealing, healings } = (await http.get('/api/healings')).data;
+  expect(withoutHealing).toBe(1);
+  expect(healings).toHaveLength(6);
+  expect(healings[0]).toMatchObject({ key: 'GEN-1', category: 'assertion', retries: 0, outcome: 'failed' });
+  expect(healings[0].newSelector).toBeUndefined();
+  expect(healings[1]).toMatchObject({ key: 'GEN-2', category: 'locator', originalSelector: '#a', newSelector: '#b', confidence: 0.9, retries: 1, result: 'passed', outcome: 'passed-awaiting-review', jobId });
+});
+
 it('follows a decision at once, without changing the run status', async () => {
   const i = 2;
   const { reviewId } = (await http.get(`/api/execution/${runId(i)}`)).data;
-  reviews.reject(reviewId, 'wrong element');
+  reviews.reject(reviewId, 'rita', 'wrong element');
   expect((await http.get(`/api/execution/${runId(i)}`)).data).toMatchObject({ status: 'passed', review: 'rejected', outcome: 'passed-rejected' });
   expect((await http.get(`/api/jobs/${jobId}`)).data.items[i]).toMatchObject({ status: 'passed', review: 'rejected', outcome: 'passed-rejected' });
   const report = await http.get(`/report/${runId(i)}/`);

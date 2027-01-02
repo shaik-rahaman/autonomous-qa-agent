@@ -1,10 +1,9 @@
 import { randomUUID } from 'crypto';
-import { MCPClient } from '../mcp/client';
 import { TestManagementProvider } from '../providers/test-management.provider';
-import { Environment } from '../config/environments';
-import { JobStore, LOCAL_ACTOR, StoredJob } from '../store/job-store';
-import { DOMResponse } from '../types';
+import { Environment, getTestData } from '../config/environments';
+import { JobStore, StoredJob } from '../store/job-store';
 import { logger } from '../utils/logger';
+import { PageExplorer } from './page-explorer';
 import { GeneratedTestCase, generateTestCase } from './test-case-generator';
 
 export interface GenerationItem {
@@ -33,11 +32,11 @@ export class GenerationJobs {
     private store = new JobStore()
   ) {}
 
-  start(keys: string[], url: string, environment?: Environment): GenerationJob {
+  start(actor: string, keys: string[], url: string, environment?: Environment): GenerationJob {
     const job: GenerationJob = {
       id: randomUUID(),
       type: 'generate',
-      actor: LOCAL_ACTOR,
+      actor,
       url,
       environment: environment?.name,
       createdAt: now(),
@@ -45,7 +44,7 @@ export class GenerationJobs {
       items: [...new Set(keys)].map((key) => ({ key, status: 'queued' })),
     };
     this.store.save(job);
-    this.queue = this.queue.then(() => this.run(job, environment?.baseUrl));
+    this.queue = this.queue.then(() => this.run(job, environment));
     return job;
   }
 
@@ -57,17 +56,20 @@ export class GenerationJobs {
     this.store.save(job);
   }
 
-  private async run(job: GenerationJob, baseUrl?: string): Promise<void> {
-    let page: DOMResponse | undefined;
+  private async run(job: GenerationJob, environment?: Environment): Promise<void> {
+    // Every test case of a job starts at the same URL, so its pages are read once
+    const explorer = new PageExplorer(job.url, environment);
     for (const item of job.items) {
       if (item.status !== 'queued') continue;
       item.status = 'running';
       item.startedAt = now();
       this.store.save(job);
       try {
-        // Every test case of a job starts at the same URL, so its page is read once
-        page = page || (await readPage(job.url));
-        item.result = await generateTestCase(item.key, job.url, page, this.provider, baseUrl);
+        const page = await explorer.readStart().catch((error) => {
+          const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+          throw new Error(`Could not read the page at ${job.url}, so no script was generated. ${reason}`);
+        });
+        item.result = await generateTestCase(item.key, job.url, page, this.provider, environment?.baseUrl, (steps) => explorer.readLater(steps), getTestData(environment?.name));
         item.status = 'generated';
       } catch (error) {
         item.error = describe(error);
@@ -77,21 +79,10 @@ export class GenerationJobs {
       item.finishedAt = now();
       this.store.save(job);
     }
+    await explorer.close().catch(() => undefined);
     if (job.status === 'running') job.status = 'completed';
     job.finishedAt = now();
     this.store.save(job);
-  }
-}
-
-async function readPage(url: string): Promise<DOMResponse> {
-  const browser = new MCPClient();
-  try {
-    return await browser.getDomJson(url);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
-    throw new Error(`Could not read the page at ${url}, so no script was generated. ${reason}`);
-  } finally {
-    await browser.close();
   }
 }
 

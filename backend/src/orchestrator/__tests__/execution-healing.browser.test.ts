@@ -2,9 +2,11 @@
 import fs from 'fs';
 import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
+import os from 'os';
 import path from 'path';
 import { executorService } from '../../execution/executor-service';
 import { getRunArtifacts, readFailurePage } from '../../execution/run-artifacts';
+import { findScreenshot, readRunDetails } from '../../execution/run-details';
 import { scriptExecutor } from '../../services/script-executor';
 import { runWithLangChain } from '../langchain.orchestrator';
 
@@ -68,4 +70,32 @@ it('heals a wrong selector on a later page and passes on retry, without a URL fr
   expect(result.original?.copy?.originalCode).toBe(before);
   expect(result.original?.copy?.healedCode).toContain('username');
   expect(fs.readdirSync(dir).filter((name) => name.startsWith('temp-healed-') && name.includes(file))).toEqual([]);
+});
+
+it('heals a wrong role locator in a project of its own, and records the run', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-project-'));
+  const source = path.resolve(dir, '../../../..');
+  for (const name of ['playwright.config.ts', 'tsconfig.json', 'tsconfig.run.json', 'support', 'helpers']) fs.cpSync(path.join(source, name), path.join(project, name), { recursive: true });
+  fs.symlinkSync(path.join(source, 'node_modules'), path.join(project, 'node_modules'));
+  fs.mkdirSync(path.join(project, 'tests/ui'), { recursive: true });
+  const scriptPath = path.join(project, 'tests/ui/menu.spec.ts');
+  const code = `import { test, expect } from '@playwright/test';\n\ntest('saves', async ({ page }) => {\n  await page.goto('${base}/form');\n  await page.getByRole('button', { name: 'Savve' }).click({ timeout: 2000 });\n  await expect(page.getByText('Form')).toBeVisible();\n});\n`;
+  fs.writeFileSync(scriptPath, code);
+  const result = await runWithLangChain({ testFile: 'menu.spec.ts', targetUrl: base, project: { dir: project, scriptPath } });
+  runs.push(result.id, result.original?.id || result.id);
+  const files = fs.readdirSync(path.dirname(scriptPath));
+  const saved = fs.readFileSync(scriptPath, 'utf-8');
+  fs.rmSync(project, { recursive: true, force: true });
+  expect(result).toMatchObject({ status: 'passed', healed: true, original: { originalSelector: "getByRole('button', { name: 'Savve' })", newSelector: 'getByRole("button", { name: "Save" })' } });
+  expect([files, saved]).toEqual([['menu.spec.ts'], code]);
+  const details = readRunDetails(result.id, (text) => text)!;
+  expect(details.tests[0]).toMatchObject({ title: 'saves', status: 'passed' });
+  expect(fs.existsSync(findScreenshot(result.id, 0)!)).toBe(true);
+});
+
+it('does not heal a wrong role locator that a check uses', async () => {
+  const file = spec('asserted', `  await page.goto('${base}/form');\n  const save = page.getByRole('button', { name: 'Savve' });\n  await save.click({ timeout: 2000 });\n  await expect(save).toBeVisible();`);
+  const result = await runWithLangChain({ testFile: file });
+  runs.push(result.id);
+  expect(result).toMatchObject({ status: 'failed', healed: false, failure: { canHeal: false, message: expect.stringMatching(/a check in this test uses/) } });
 });

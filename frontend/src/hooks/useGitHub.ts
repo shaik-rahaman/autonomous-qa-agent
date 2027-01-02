@@ -27,6 +27,7 @@ export interface Preview {
   branch?: string;
   title?: string;
   body?: string;
+  commitMessage?: string;
   problem?: string;
   existing?: { number: number; url: string };
 }
@@ -38,7 +39,7 @@ export interface Publication {
   branch: string;
   title: string;
   commit?: string;
-  pullRequest?: { number: number; url: string };
+  pullRequest?: { number: number; url: string; state?: 'open' | 'merged' | 'closed' };
   tests: { issueKey: string; files: { path: string }[]; evidence: { outcome: string } }[];
   history: { at: string; actor: string; action: string; comment?: string }[];
 }
@@ -52,12 +53,22 @@ interface GitHubState {
   isLoading: boolean;
   isPublishing: boolean;
   error: string | null;
+  /** Answer of the last access check */
+  access: { isReady: boolean; problem?: string } | null;
+  isCheckingAccess: boolean;
+  isRefreshing: boolean;
   load: () => Promise<void>;
+  checkAccess: () => Promise<void>;
+  /** Asks GitHub which pull requests were merged or closed. Returns whether it answered */
+  refresh: () => Promise<boolean>;
   open: (issueKeys: string[]) => Promise<void>;
   toggle: (issueKey: string) => Promise<void>;
   publish: () => Promise<Publication | undefined>;
   close: () => void;
 }
+
+/** Whether nothing more happens to it: merged, closed or never created. */
+export const isFinished = ({ status, pullRequest }: Publication) => status === 'failed' || pullRequest?.state === 'merged' || pullRequest?.state === 'closed';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'The request failed');
 
@@ -86,6 +97,9 @@ export const useGitHub = create<GitHubState>((set, get) => {
     isLoading: false,
     isPublishing: false,
     error: null,
+    access: null,
+    isCheckingAccess: false,
+    isRefreshing: false,
 
     load: async () => {
       try {
@@ -94,6 +108,32 @@ export const useGitHub = create<GitHubState>((set, get) => {
         set({ status, publications });
       } catch (error) {
         set({ error: messageOf(error) });
+      }
+    },
+
+    checkAccess: async () => {
+      if (get().isCheckingAccess) return;
+      set({ access: null, isCheckingAccess: true });
+      try {
+        set({ access: await apiService.post<{ isReady: boolean; problem?: string }>('/github/check', {}) });
+      } catch (error) {
+        set({ access: { isReady: false, problem: messageOf(error) } });
+      } finally {
+        set({ isCheckingAccess: false });
+      }
+    },
+
+    refresh: async () => {
+      if (get().isRefreshing) return false;
+      set({ isRefreshing: true, error: null });
+      try {
+        set(await apiService.post<{ publications: Publication[] }>('/github/pull-requests/refresh', {}));
+        return true;
+      } catch (error) {
+        set({ error: messageOf(error) });
+        return false;
+      } finally {
+        set({ isRefreshing: false });
       }
     },
 

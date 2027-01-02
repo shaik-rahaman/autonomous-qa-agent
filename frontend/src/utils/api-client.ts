@@ -8,15 +8,23 @@ import {
   MCPHealthResponse,
 } from '@/types/api';
 
-// In development prefer the Vite proxy (relative `/api`) to avoid mixed localhost resolution issues.
-const API_BASE_URL = import.meta.env.DEV
-  ? '/api'
-  : import.meta.env.VITE_API_BASE_URL || '/api';
+// The app and the API share one address, which the session cookie needs. Vite passes /api on in development
+const API_BASE_URL = '/api';
 
 // The execute calls respond when the run has finished, including healing and its retry
 const EXECUTION_TIMEOUT_MS = 15 * 60 * 1000;
 
-const apiClient = axios.create({
+let onAccessChanged = () => {};
+/** Called when the session has ended or the rights of the user have changed. */
+export const setAccessChangedHandler = (handler: () => void) => (onAccessChanged = handler);
+
+const ACCESS_CODES = ['signed-out', 'password-change-needed', 'not-allowed'];
+export const reportAccessProblem = (error: AxiosError) => {
+  if (ACCESS_CODES.includes((error.response?.data as { code?: string } | undefined)?.code || '')) onAccessChanged();
+  return Promise.reject(error);
+};
+
+export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   // Default timeout 60s for potentially long-running LLM + MCP operations
   timeout: 60000,
@@ -24,6 +32,8 @@ const apiClient = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+apiClient.interceptors.response.use(undefined, reportAccessProblem);
 
 // Error handler
 const handleError = (error: AxiosError) => {
@@ -37,10 +47,10 @@ const handleError = (error: AxiosError) => {
   console.error('API Error:', {
     status: error.response?.status,
     message,
-    config: error.config,
   });
 
-  return new Error(message);
+  const problems = (error.response?.data as { problems?: string[] } | undefined)?.problems;
+  return Object.assign(new Error(message), { problems });
 };
 
 export const apiService = {
@@ -67,8 +77,6 @@ export const apiService = {
       });
       return response.data;
     } catch (error) {
-      // Log full error for debugging before transforming
-      console.error('generateTest error raw:', error);
       throw handleError(error as AxiosError);
     }
   },
@@ -139,6 +147,14 @@ export const apiService = {
   async get<T>(path: string, params?: Record<string, string | undefined>): Promise<T> {
     try {
       return (await apiClient.get<T>(path, { params })).data;
+    } catch (error) {
+      throw handleError(error as AxiosError);
+    }
+  },
+
+  async patch<T>(path: string, data: unknown): Promise<T> {
+    try {
+      return (await apiClient.patch<T>(path, data)).data;
     } catch (error) {
       throw handleError(error as AxiosError);
     }

@@ -7,7 +7,9 @@ import { Server } from 'http';
 import { AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
+import { signedIn } from '../../auth/__mocks__/signed-in';
 import { createGitHubRouter } from '../../api/github-routes';
+import { requireOwnPage } from '../../api/own-page';
 import { hashScript } from '../../jobs/execution-jobs';
 import { ReviewService } from '../../review/review.service';
 import { JobStore } from '../../store/job-store';
@@ -55,7 +57,7 @@ function reviewed(status: ReviewStatus, healedCode: string, key = KEY): Review {
   const review: Review = {
     id: randomUUID(), status, createdAt: at, fileName: `${key}.spec.ts`, issueKey: key, environment: 'STAGE', originalRunId: 'exec-1-old', healedRunId: 'exec-2-healed',
     failure: 'x', originalSelector: '#a', newSelector: '#b', originalCode: 'old', healedCode,
-    history: [{ at, actor: 'system', action: 'created' }, ...(status === 'approved' ? [{ at, actor: 'local', action: 'approved' as const }, { at, actor: 'system', action: 'applied' as const }] : [])],
+    history: [{ at, actor: 'system', action: 'created' }, ...(status === 'approved' ? [{ at, actor: 'rita', action: 'approved' as const }, { at, actor: 'system', action: 'applied' as const }] : [])],
   };
   reviewStore.save(review);
   return review;
@@ -71,7 +73,7 @@ async function startApp(token = TOKEN) {
   const client = token ? new GitHubClient('owner/repo', token, github.url) : undefined;
   const settings = token ? { repository: 'owner/repo', token } : { repository: 'owner/repo', problem: 'Set GITHUB_TOKEN' };
   const service = new PublicationService(settings, jobs, new ReviewService(reviewStore), new RecordStore(folder), client);
-  const app = express().use(express.json()).use('/api', createGitHubRouter(service));
+  const app = express().use(express.json()).use(requireOwnPage, signedIn()).use('/api', createGitHubRouter(service));
   await new Promise<void>((resolve) => (server = app.listen(0, '127.0.0.1', resolve)));
   http.defaults.baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 }
@@ -128,7 +130,7 @@ describe('publishing', () => {
       expect.objectContaining({
         status: 'created', repository: 'owner/repo', commit: expect.any(String), pullRequest: { number: 1, url: expect.any(String) },
         tests: [expect.objectContaining({ issueKey: KEY, evidence: expect.objectContaining({ outcome: 'passed', environment: 'STAGE', runId: 'exec-1-zzgh1', jobId: expect.any(String), scriptHash: hashScript(fs.readFileSync(fileOf(KEY), 'utf-8')) }) })],
-        history: [expect.objectContaining({ actor: 'local', action: 'confirmed' }), expect.objectContaining({ actor: 'system', action: 'branch-created' }), expect.objectContaining({ action: 'pull-request-created', comment: '#1' })],
+        history: [expect.objectContaining({ actor: 'tester', action: 'confirmed' }), expect.objectContaining({ actor: 'system', action: 'branch-created' }), expect.objectContaining({ action: 'pull-request-created', comment: '#1' })],
       }),
     ]);
     expect((await http.get('/github/pull-requests')).data.publications).toEqual(records());
@@ -164,7 +166,17 @@ describe('what may be published', () => {
     expect(await problemOf()).toMatch(/has not been run/);
     ran();
     save(KEY, code(KEY, '#new'));
-    expect(await problemOf()).toMatch(/current version.*has not been run/);
+    expect(await problemOf()).toMatch(/current version.*has not been run.*The pass on \d{4}-\d\d-\d\d was of an earlier version\. Run it again/);
+    jobs.list()[0].unverified = true;
+    expect(await problemOf()).toMatch(/earlier version, from a run without a signed record/);
+  });
+
+  it('a script that had no run is ready as soon as its exact version passes, and not when a GitHub script with its name does', async () => {
+    save();
+    ran(KEY, 'passed', { source: 'repository' });
+    expect(await problemOf()).toMatch(/has not been run\. Run it first/);
+    ran();
+    expect(await preview()).toMatchObject({ id: expect.any(String), items: [{ outcome: 'passed', evidence: { environment: 'STAGE', runId: 'exec-1-zzgh1' } }] });
   });
 
   it('nothing from a run that does not say which version it tested', async () => {
@@ -201,9 +213,9 @@ describe('what may be published', () => {
     reviewed('approved', save());
     const shown = await preview();
     expect(shown.items[0]).toMatchObject({ outcome: 'passed-approved', evidence: { runId: 'exec-2-healed', playwright: { passed: 1, failed: 1 } } });
-    expect(shown.body).toContain('| Passed – Approved | STAGE |');
-    expect(shown.body).toMatch(/## Review outcomes\n\n- \*\*Passed without healing:\*\* 0\n- \*\*Passed – Approved:\*\* 1/);
-    expect(shown.body).toMatch(/## Playwright's raw result\n\n1 passed, 1 failed\..*does not show whether a healing was approved/);
+    expect(shown.body).toMatch(/## Execution results[^#]*\| STAGE \| Passed \| `exec-2-healed`[^#]*raw count: 1 passed, 1 failed\. The failures are runs from before a healing/);
+    expect(shown.body).toMatch(/## Healing activity[^#]*\| ZZGH-1 \| `exec-1-old` \| `exec-2-healed` \|/);
+    expect(shown.body).toMatch(/## Human review of healings[^#]*\| ZZGH-1 \| Approved \| rita \| \d{4}-\d\d-\d\d \|/);
     expect((await publish(shown.id)).status).toBe(201);
   });
 
@@ -222,7 +234,7 @@ describe('what may be published', () => {
   it('no file that contains a credential, and the answer does not repeat it', async () => {
     save(KEY, code(KEY).replace('page.click("#a")', 'page.fill("#password", "hunter-two")'));
     ran();
-    expect(await problemOf()).toMatch(/contains a credential/);
+    expect(await problemOf()).toMatch(/contains a password or another credential/);
     const shown = await preview();
     expect(shown.items[0].files[0]).toMatchObject({ secrets: [{ line: 5, kind: 'a value typed into a password field' }] });
     expect(JSON.stringify(shown)).not.toContain('hunter-two');
@@ -376,11 +388,33 @@ describe('access', () => {
     expect(data).toEqual({ repository: 'owner/repo', baseBranch: 'main', isReady: true });
   });
 
+  it('checks the token and its permissions without creating anything', async () => {
+    const check = async () => http.post('/github/check');
+    expect((await check()).data).toEqual({ repository: 'owner/repo', isReady: true });
+
+    github.failures.set('POST /git/refs', { status: 403 });
+    expect((await check()).data).toEqual({ repository: 'owner/repo', isReady: false, problem: 'The token needs read and write access to Contents in owner/repo' });
+    github.failures.set('POST /git/refs', { status: 404 });
+    github.failures.set('POST /pulls', { status: 403 });
+    expect((await check()).data.problem).toContain('Contents and Pull requests');
+
+    github.failures.set('GET /git/ref/heads/main', { status: 401 });
+    expect(await check()).toMatchObject({ status: 502, data: { error: expect.stringMatching(/did not accept the token/) } });
+    github.failures.set('POST /pulls', { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+    expect(await check()).toMatchObject({ status: 502, data: { error: expect.stringMatching(/limiting requests/) } });
+    expect((await http.post('/github/check', {}, { headers: { Origin: 'https://evil.test' } })).status).toBe(403);
+
+    expect([...github.branches.keys()]).toEqual(['main']);
+    expect(github.pulls).toEqual([]);
+    expect(records()).toEqual([]);
+  });
+
   it('says what is missing without a token', async () => {
     await new Promise((resolve) => server.close(resolve));
     await startApp('');
     expect((await http.get('/github')).data).toMatchObject({ isReady: false, problem: 'Set GITHUB_TOKEN' });
     expect((await http.post('/github/preview', { issueKeys: [KEY] })).status).toBe(503);
+    expect(await http.post('/github/check')).toMatchObject({ status: 503, data: { error: 'Set GITHUB_TOKEN' } });
   });
 
   it('refuses other websites and wrong keys', async () => {
@@ -403,5 +437,44 @@ describe('access', () => {
     const client = new GitHubClient('owner/repo', TOKEN, github.url);
     for (const branch of ['main', 'feature/phase-7']) await expect(client.createBranch(branch, 'x')).rejects.toThrow('Refused');
     expect(github.writes).toEqual([]);
+  });
+});
+
+describe('what became of a pull request', () => {
+  const refresh = async () => (await http.post('/github/pull-requests/refresh')).data.publications;
+
+  it('is read from GitHub when asked, and kept with who merged it', async () => {
+    ready(KEY);
+    await publishAll();
+    expect((await refresh())[0].pullRequest.state).toBeUndefined();
+    Object.assign(github.pulls[0], { state: 'closed', closed_at: '2027-01-02T03:00:00Z' });
+    expect((await refresh())[0].pullRequest.state).toBe('closed');
+    Object.assign(github.pulls[0], { state: 'open', closed_at: undefined });
+    expect((await refresh())[0].pullRequest.state).toBe('open');
+    Object.assign(github.pulls[0], { state: 'closed', merged_at: '2027-01-02T04:00:00Z', merged_by: { login: 'mona' } });
+    const [merged] = await refresh();
+    expect(merged.pullRequest.state).toBe('merged');
+    expect(merged.history.slice(-3).map(({ action }: any) => action)).toEqual(['closed', 'reopened', 'merged']);
+    expect(merged.history.at(-1)).toMatchObject({ actor: 'system', at: '2027-01-02T04:00:00Z', comment: 'by mona on GitHub' });
+
+    const asked = github.requests.length;
+    expect((await refresh())[0]).toEqual(merged);
+    expect(github.requests.length).toBe(asked);
+  });
+
+  it('is recorded once when two people check at the same time', async () => {
+    ready(KEY);
+    await publishAll();
+    Object.assign(github.pulls[0], { state: 'closed', merged_at: '2027-01-02T04:00:00Z' });
+    await Promise.all([refresh(), refresh()]);
+    expect(records()[0].history.filter(({ action }) => action === 'merged')).toHaveLength(1);
+  });
+
+  it('stays as it was when GitHub does not answer', async () => {
+    ready(KEY);
+    await publishAll();
+    github.failures.set('GET /pulls/1', { status: 500 });
+    expect((await http.post('/github/pull-requests/refresh')).status).toBe(502);
+    expect(records()[0].pullRequest).toEqual({ number: 1, url: 'https://github.test/pull/1' });
   });
 });

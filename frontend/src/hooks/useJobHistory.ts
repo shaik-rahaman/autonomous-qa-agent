@@ -4,6 +4,8 @@ import { apiService } from '@/utils/api-client';
 export interface JobSummary {
   id: string;
   type: 'generate' | 'execute';
+  actor?: string;
+  unverified?: boolean;
   createdAt: string;
   finishedAt?: string;
   status: 'running' | 'completed' | 'cancelled' | 'interrupted';

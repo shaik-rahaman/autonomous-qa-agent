@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DiffLine } from '@/components/workspace/DiffView';
 import { ReviewStatus } from '@/hooks/useReviews';
 import { apiService } from '@/utils/api-client';
 import { Outcome } from '@/utils/outcome';
@@ -14,7 +15,13 @@ export interface RunRecord {
 }
 
 export interface ExecutionItem {
+  /** Issue key, or the path of a repository script */
   key: string;
+  source?: 'repository';
+  commit?: string;
+  fileName?: string;
+  /** What healing changed in the copy of a repository script */
+  healedDiff?: DiffLine[][];
   status: ExecutionStatus;
   summary?: string;
   jiraUrl?: string;
@@ -23,7 +30,7 @@ export interface ExecutionItem {
   /** Why nothing was run */
   error?: string;
   original?: RunRecord;
-  healed?: RunRecord & { originalSelector: string; newSelector: string };
+  healed?: RunRecord & { originalSelector: string; newSelector: string; strategy?: string; confidence?: number };
   /** Whether a person accepted the healing. Separate from status, which says how the run went */
   reviewId?: string;
   review?: ReviewStatus;
@@ -46,7 +53,7 @@ interface ExecutionState {
   job: ExecutionJob | null;
   isStarting: boolean;
   error: string | null;
-  start: (issueKeys: string[], environment: string) => Promise<void>;
+  start: (issueKeys: string[], environment: string, repositoryPaths?: string[]) => Promise<void>;
   retryUnfinished: () => Promise<void>;
   cancel: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -95,16 +102,17 @@ export const useExecution = create<ExecutionState>((set, get) => {
     isStarting: false,
     error: null,
 
-    start: async (issueKeys, environment) => {
+    start: async (issueKeys, environment, repositoryPaths = []) => {
       set({ isStarting: true, error: null });
-      await request(() => apiService.post<ExecutionJob>('/jobs/execute', { issueKeys, environment }));
+      await request(() => apiService.post<ExecutionJob>('/jobs/execute', { issueKeys, environment, ...(repositoryPaths.length ? { repositoryPaths } : {}) }));
       set({ isStarting: false });
     },
 
     retryUnfinished: async () => {
       const { job, start } = get();
-      const keys = job?.items.filter(({ status }) => status === 'failed' || status === 'cancelled').map(({ key }) => key) || [];
-      if (job && keys.length) await start(keys, job.environment);
+      const again = job?.items.filter(({ status }) => status === 'failed' || status === 'cancelled') || [];
+      const keysOf = (source?: 'repository') => again.filter((item) => item.source === source).map(({ key }) => key);
+      if (job && again.length) await start(keysOf(), job.environment, keysOf('repository'));
     },
 
     cancel: async () => {

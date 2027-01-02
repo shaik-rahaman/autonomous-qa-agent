@@ -1,5 +1,6 @@
 /** Reviews of healed scripts */
 import { RecordStore } from './record-store';
+import { Verifiable } from './seal';
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 
@@ -15,7 +16,7 @@ export interface ReviewEvent {
   backup?: string;
 }
 
-export interface Review {
+export interface Review extends Verifiable {
   id: string;
   status: ReviewStatus;
   createdAt: string;
@@ -29,6 +30,9 @@ export interface Review {
   failure: string;
   originalSelector: string;
   newSelector: string;
+  /** How the replacement was found, and how closely it matches, from 0 to 1. Unset when nothing was measured */
+  strategy?: string;
+  confidence?: number;
   /** The saved script as it was when it failed, and the copy that passed */
   originalCode: string;
   healedCode: string;

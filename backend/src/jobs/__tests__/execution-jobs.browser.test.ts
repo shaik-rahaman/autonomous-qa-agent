@@ -4,6 +4,7 @@ import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
 import path from 'path';
 import { Environment } from '../../config/environments';
+import { executorService } from '../../execution/executor-service';
 import { getRunArtifacts } from '../../execution/run-artifacts';
 import { scriptExecutor } from '../../services/script-executor';
 import { ReviewService } from '../../review/review.service';
@@ -53,8 +54,8 @@ async function finish(job: ExecutionJob): Promise<ExecutionItem[]> {
 
 it('runs the same script in STAGE and in UAT', async () => {
   write('ZZWEB-1', '  await page.goto("./home");\n  await page.getByText("Next").click();\n  await expect(page).toHaveURL("./next");\n  await expect(page.getByRole("heading")).toHaveText("UAT");');
-  const [stage] = await finish(jobs.start(['ZZWEB-1'], environments.STAGE));
-  const [uat] = await finish(jobs.start(['ZZWEB-1'], environments.UAT));
+  const [stage] = await finish(jobs.start('tester', ['ZZWEB-1'], environments.STAGE));
+  const [uat] = await finish(jobs.start('tester', ['ZZWEB-1'], environments.UAT));
   expect(uat).toMatchObject({ status: 'passed', original: { status: 'passed' } });
   // The heading differs, which is a failed check and must stay one
   expect(stage).toMatchObject({ status: 'failed', original: { failure: { category: 'assertion' } } });
@@ -69,7 +70,7 @@ it('tells failures apart, and heals only the locator', async () => {
     'ZZWEB-5': '  await page.goto("./broken");\n  await page.locator("[name=\'username\']").fill("x");',
   };
   Object.entries(bodies).forEach(([key, body]) => write(key, body));
-  const [healed, shared, disabled, broken] = await finish(jobs.start(Object.keys(bodies), environments.STAGE));
+  const [healed, shared, disabled, broken] = await finish(jobs.start('tester', Object.keys(bodies), environments.STAGE));
 
   expect(healed).toMatchObject({ status: 'passed', original: { status: 'failed', failure: { category: 'locator' } }, healed: { status: 'passed', originalSelector: "[name='usernam']" } });
   expect(healed.healed!.runId).not.toBe(healed.original!.runId);
@@ -87,19 +88,27 @@ it('tells failures apart, and heals only the locator', async () => {
 
 it('passes without healing once the healing is approved', async () => {
   const [review] = reviews.list('pending');
-  reviews.approve(review.id);
-  const [item] = await finish(jobs.start(['ZZWEB-2'], environments.STAGE));
+  reviews.approve(review.id, 'rita');
+  const [item] = await finish(jobs.start('tester', ['ZZWEB-2'], environments.STAGE));
   expect(item).toMatchObject({ status: 'passed', original: { status: 'passed' } });
   expect(item.healed).toBeUndefined();
 });
 
 it('stops a running test when cancelled', async () => {
   write('ZZWEB-6', '  await page.goto("./");\n  await page.waitForTimeout(25000);');
-  const job = jobs.start(['ZZWEB-6'], environments.STAGE);
+  const job = jobs.start('tester', ['ZZWEB-6'], environments.STAGE);
   await new Promise((resolve) => setTimeout(resolve, 4000));
   const cancelledAt = Date.now();
   jobs.cancel(job);
   const [item] = await finish(job);
   expect(item.status).toBe('cancelled');
   expect(Date.now() - cancelledAt).toBeLessThan(11000);
+});
+
+it('a run without an environment does not receive the keys of the backend either', async () => {
+  Object.assign(process.env, { GROQ_API_KEY: 'backend-key', ZZWEB_TOKEN: 'backend-token' });
+  write('ZZWEB-9', '  expect([process.env.GROQ_API_KEY, process.env.ZZWEB_TOKEN].join("")).toBe("");');
+  const { id, status } = await executorService.executeTest('ZZWEB-9.spec.ts');
+  runs.push(id);
+  expect(status).toBe('passed');
 });

@@ -69,3 +69,22 @@ it('publishes once when asked twice, and a slow preview does not reopen a closed
   await slow;
   expect(state()).toMatchObject({ preview: null, isLoading: false });
 });
+
+it('shows the answer of the access check, or why it failed', async () => {
+  post.mockResolvedValueOnce({ repository: 'o/r', isReady: true }).mockRejectedValueOnce(new Error('GitHub did not accept the token'));
+  await state().checkAccess();
+  expect(post).toHaveBeenCalledWith('/github/check', {});
+  expect(state()).toMatchObject({ access: { isReady: true }, isCheckingAccess: false });
+  await state().checkAccess();
+  expect(state()).toMatchObject({ access: { isReady: false, problem: 'GitHub did not accept the token' }, isCheckingAccess: false });
+});
+
+it('asks GitHub for the status only on request, and keeps the list when that fails', async () => {
+  const merged = { id: 'a', status: 'created', pullRequest: { number: 9, url: 'u', state: 'merged' } };
+  await state().load();
+  expect(post).not.toHaveBeenCalled();
+  post.mockResolvedValueOnce({ publications: [merged] }).mockRejectedValueOnce(new Error('GitHub did not answer'));
+  expect(await state().refresh()).toBe(true);
+  expect(await state().refresh()).toBe(false);
+  expect(state()).toMatchObject({ publications: [merged], error: 'GitHub did not answer', isRefreshing: false });
+});

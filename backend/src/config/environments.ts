@@ -33,7 +33,26 @@ export function getEnvironment(name: EnvironmentName): Environment {
   }
 }
 
-export const listEnvironments = (): Environment[] => ENVIRONMENT_NAMES.map(getEnvironment);
+/** Most applications start with a sign-in, which needs these */
+const SIGN_IN_DATA = ['USERNAME', 'PASSWORD'];
+
+export interface EnvironmentStatus extends Environment {
+  /** "incomplete" can run scripts that do not sign in. A script that needs a missing value is refused before it runs */
+  status: 'ready' | 'incomplete' | 'not-set-up';
+  /** Names of settings without a value. Never a value */
+  missing: string[];
+}
+
+export const listEnvironments = (): EnvironmentStatus[] =>
+  ENVIRONMENT_NAMES.map((name) => {
+    const environment = getEnvironment(name);
+    const data = getTestData(name);
+    const missing = [
+      ...(process.env[`${name}_BASE_URL`]?.trim() ? [] : [`${name}_BASE_URL`]),
+      ...SIGN_IN_DATA.filter((key) => !data[key]?.trim()).map((key) => `${name}_TEST_DATA_${key}`),
+    ];
+    return { ...environment, status: !environment.baseUrl ? 'not-set-up' : missing.length ? 'incomplete' : 'ready', missing };
+  });
 
 /** The address relative to baseUrl, such as "./login", or undefined when it is outside baseUrl. */
 export function toRelativeUrl(address: string, baseUrl: string): string | undefined {
@@ -60,8 +79,8 @@ export function getTestData(name?: EnvironmentName): Record<string, string> {
   return data;
 }
 
-/** Changes to the environment variables of a test run. Undefined removes a variable. */
-export function getRunVariables({ name, baseUrl }: Environment): Record<string, string | undefined> {
+/** Changes to the environment variables of a test run. Undefined removes a variable. Without an environment, only shared test data is passed on. */
+export function getRunVariables({ name, baseUrl }: Partial<Environment> = {}): Record<string, string | undefined> {
   const variables: Record<string, string | undefined> = {};
   for (const key of Object.keys(process.env)) {
     // A test needs neither the backend's own secrets nor the data of other environments
@@ -69,7 +88,7 @@ export function getRunVariables({ name, baseUrl }: Environment): Record<string, 
     if (isSecret || ENVIRONMENT_NAMES.some((other) => key.startsWith(`${other}_`))) variables[key] = undefined;
   }
   for (const [key, value] of Object.entries(getTestData(name))) variables[`TEST_DATA_${key}`] = value;
-  return { ...variables, BASE_URL: baseUrl };
+  return baseUrl ? { ...variables, BASE_URL: baseUrl } : variables;
 }
 
 const MIN_REDACTED_LENGTH = 3;

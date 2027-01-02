@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { useTestAgent } from '@/hooks/useTestAgent';
+import { apiService } from '@/utils/api-client';
 
 interface JiraIssue {
   key: string;
@@ -31,31 +32,7 @@ export const JiraIntegration = () => {
 
     setIsLoading(true);
     try {
-      const response = await fetch('/api/jira/fetch-issue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ issueKey }),
-      });
-
-      if (!response.ok) {
-        let errorMsg = `HTTP ${response.status}: Failed to fetch issue`;
-        try {
-          const errorData = await response.json();
-          errorMsg = errorData.error || errorData.message || errorMsg;
-        } catch {
-          // If response body is empty or invalid JSON, use the HTTP status message
-          const statusText = response.statusText || 'Unknown error';
-          errorMsg = `HTTP ${response.status}: ${statusText}`;
-        }
-        throw new Error(errorMsg);
-      }
-
-      let data;
-      try {
-        data = await response.json();
-      } catch (parseError) {
-        throw new Error('Invalid response from server: Unable to fetch jira details');
-      }
+      const data = await apiService.post<any>('/jira/fetch-issue', { issueKey });
       console.log('📥 Fetch response:', data);
       
       // Extract issue data

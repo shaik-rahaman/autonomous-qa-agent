@@ -11,12 +11,23 @@ export interface TestCase {
   summary: string;
   status?: string;
   priority?: string;
+  applications?: string[];
   modules: string[];
+  type?: string;
+  description?: string;
+  stepCount?: number;
+  /** Has steps, so a script can be generated */
+  isReady?: boolean;
+  /** Why it is not ready */
+  problem?: string;
+  url?: string;
 }
 
 interface WorkspaceState {
   projects: Project[];
   applications: string[];
+  /** Whether Jira has a field for the application */
+  hasApplications: boolean;
   modules: string[];
   testCases: TestCase[];
   truncated: boolean;
@@ -24,8 +35,10 @@ interface WorkspaceState {
   projectKey: string;
   application: string;
   module: string;
-  /** Keys of the selected test cases, always a subset of testCases */
+  /** Keys of the selected test cases. They stay selected while the list is filtered */
   selected: string[];
+  /** Titles of selected test cases, for the pages after this one */
+  titles: Record<string, string>;
 
   isLoading: boolean;
   error: string | null;
@@ -36,10 +49,18 @@ interface WorkspaceState {
   selectModule: (module: string) => Promise<void>;
   reload: () => Promise<void>;
   toggle: (key: string) => void;
-  toggleAll: () => void;
+  /** Selects these test cases, or clears them when all of them are selected */
+  toggleAll: (keys?: string[]) => void;
+  clear: () => void;
 }
 
-const NO_TEST_CASES = { testCases: [], truncated: false, selected: [] };
+const NO_TEST_CASES = { testCases: [], truncated: false };
+const NO_SELECTION = { selected: [], titles: {} };
+
+function withTitles({ testCases, titles }: WorkspaceState, selected: string[]) {
+  const known = { ...titles, ...Object.fromEntries(testCases.map(({ key, summary }) => [key, summary])) };
+  return { selected, titles: Object.fromEntries(selected.map((key) => [key, known[key] || ''])) };
+}
 
 export const useWorkspace = create<WorkspaceState>((set, get) => {
   // Only the newest request may update the state, so a slow answer cannot replace a later choice
@@ -69,7 +90,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     projects: [],
     applications: [],
     modules: [],
+    hasApplications: false,
     ...NO_TEST_CASES,
+    ...NO_SELECTION,
     projectKey: '',
     application: '',
     module: '',
@@ -79,7 +102,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     loadProjects: () => load({}, () => apiService.get<{ projects: Project[] }>('/jira/projects')),
 
     selectProject: async (projectKey) => {
-      const reset = { projectKey, application: '', module: '', applications: [], modules: [], ...NO_TEST_CASES };
+      const reset = { projectKey, application: '', module: '', applications: [], hasApplications: false, modules: [], ...NO_TEST_CASES, ...(projectKey === get().projectKey ? {} : NO_SELECTION) };
       if (!projectKey) {
         latest++;
         set({ ...reset, isLoading: false, error: null });
@@ -88,11 +111,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       await load(reset, async () => {
         const path = `/jira/projects/${encodeURIComponent(projectKey)}`;
         const [applications, modules, testCases] = await Promise.all([
-          apiService.get<{ values: string[] }>(`${path}/applications`),
+          apiService.get<{ configured: boolean; values: string[] }>(`${path}/applications`),
           apiService.get<{ values: string[] }>(`${path}/modules`),
           fetchTestCases(),
         ]);
-        return { applications: applications.values, modules: modules.values, ...testCases };
+        return { applications: applications.values, hasApplications: applications.configured, modules: modules.values, ...testCases };
       });
     },
 
@@ -101,13 +124,30 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     reload: () => (get().projectKey ? get().selectProject(get().projectKey) : get().loadProjects()),
 
     toggle: (key) =>
-      set(({ selected }) => ({
-        selected: selected.includes(key) ? selected.filter((other) => other !== key) : [...selected, key],
-      })),
+      set((state) => withTitles(state, state.selected.includes(key) ? state.selected.filter((other) => other !== key) : [...state.selected, key])),
 
-    toggleAll: () =>
-      set(({ selected, testCases }) => ({
-        selected: selected.length === testCases.length ? [] : testCases.map((testCase) => testCase.key),
-      })),
+    toggleAll: (keys = get().testCases.map(({ key }) => key)) =>
+      set((state) => {
+        const isAll = keys.every((key) => state.selected.includes(key));
+        const others = state.selected.filter((key) => !keys.includes(key));
+        return withTitles(state, isAll ? others : [...others, ...keys]);
+      }),
+
+    clear: () => set(NO_SELECTION),
   };
 });
+
+const STORAGE_KEY = 'qa-selection';
+
+/** Keeps the selection of one person over a reload of this browser tab. */
+export function keepSelection(username: string): void {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) || '{}');
+    if (saved.username === username && saved.projectKey && !useWorkspace.getState().projectKey) {
+      useWorkspace.setState({ projectKey: saved.projectKey, selected: saved.selected, titles: saved.titles });
+    }
+  } catch {
+    // Nothing usable was saved
+  }
+  useWorkspace.subscribe(({ projectKey, selected, titles }) => window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ username, projectKey, selected, titles })));
+}

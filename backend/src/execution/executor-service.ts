@@ -14,6 +14,8 @@ import validatePlaywrightEnvironment, { PLAYWRIGHT_ENVIRONMENT_ERROR, PLAYWRIGHT
 import { chromium, Browser, Page } from 'playwright';
 import { scriptExecutor } from '../services/script-executor';
 import { createRunArtifacts, getRunArtifacts } from './run-artifacts';
+import { isSemantic, replaceLocator } from './semantic-locator';
+import { getRunVariables } from '../config/environments';
 
 const execAsync = promisify(exec);
 
@@ -23,6 +25,8 @@ export interface RunSettings {
   variables?: Record<string, string | undefined>;
   /** Stops the run */
   signal?: AbortSignal;
+  /** A script outside the folder of generated scripts, and the Playwright project it belongs to */
+  project?: { dir: string; scriptPath: string };
 }
 
 /**
@@ -391,7 +395,7 @@ export class ExecutorService {
       // Resolve canonical test path using ScriptExecutor (single source of truth)
       let testPath: string;
       try {
-        testPath = scriptExecutor.resolveGeneratedTestPath(testFile);
+        testPath = options?.project?.scriptPath ?? scriptExecutor.resolveGeneratedTestPath(testFile);
       } catch (e) {
         // Never substitute another file: its result would be reported as this test's result
         throw new Error(`Test file not found: ${testFile}`);
@@ -476,7 +480,9 @@ export class ExecutorService {
       // Relative path from pw-ai-agents to the test file (no disk patching)
       // Use the actual file name that exists on disk (handles fallback selection)
       const chosenTestFile = actualTestFileName || testFile;
-      const relativeTestPath = join('tests', 'ui', 'generated', 'scripts', chosenTestFile);
+      // Installed packages always come from pw-ai-agents. Config, helpers and the script come from the project
+      const projectDir = options?.project?.dir ?? pwAiAgentsDir;
+      const relativeTestPath = options?.project ? path.relative(projectDir, testPath) : join('tests', 'ui', 'generated', 'scripts', chosenTestFile);
 
       // Command execution flags. Default to headless; include --headed only when explicitly requested.
       // --workers=1: Single worker for determinism
@@ -499,7 +505,8 @@ export class ExecutorService {
         const requestedHeadless = (process.env.HEADLESS || 'true').toString();
         let childEnv = { 
           ...process.env,
-          ...options?.variables,
+          // Without this, a script could read the keys of the backend
+          ...(options?.variables ?? getRunVariables()),
           PWDEBUG: '0',        // Disable Playwright debug mode (cleaner output)
           HEADLESS: requestedHeadless,   // Honor caller preference; default 'true' (headless)
           DEBUG: '',           // Clear any debug flags that might hide browser
@@ -547,7 +554,17 @@ export class ExecutorService {
         // PHASE 6: Do NOT use runtime monkey-patching (NODE_OPTIONS). Instead create a healed temp file.
         let chosenTestFileToRun = relativeTestPath;
         let healingSuccessful = false;  // TASK 7: Track healing success
-        if (options?.overrideSelector) {
+        if (options?.overrideSelector && (isSemantic(options.failedLocator || '') || isSemantic(options.overrideSelector))) {
+          const { code, count } = replaceLocator(scriptContent, options.failedLocator || '', options.overrideSelector);
+          if (count === 0) throw new Error(`Healing was not applied, because ${options.failedLocator} is not in the script`);
+          const { valid, errors } = CodeValidator.validate(code);
+          if (!valid) throw new Error(`The healed copy is not valid: ${errors.join('; ')}`);
+          healedCopyPath = join(path.dirname(testPath), `temp-healed-${executionId}-${actualTestFileName}`);
+          fs.writeFileSync(healedCopyPath, code, 'utf-8');
+          result.healedCopy = { originalCode: scriptContent, healedCode: code };
+          chosenTestFileToRun = path.relative(projectDir, healedCopyPath);
+          healingSuccessful = true;
+        } else if (options?.overrideSelector) {
           logger.info(`🔧 Preparing healed test file instead of runtime injection`);
           const failedLocator = options.failedLocator || '';
           const healedLocator = options.overrideSelector;
@@ -567,7 +584,7 @@ export class ExecutorService {
 
           try {
             // Read original script content
-            const origScriptPath = join(this.testFilesPath, testFile);
+            const origScriptPath = testPath;
             const origContent = fs.readFileSync(origScriptPath, 'utf-8');
 
             // TASK 2: Validation - Log old and new selectors before replacement
@@ -786,7 +803,7 @@ if (!unitPassed) {
             } catch (e) {}
 
             // Write healed temp file into pw-ai-agents/tests/ui/generated/scripts
-            const tmpDir = join(pwAiAgentsDir, 'tests', 'ui', 'generated', 'scripts');
+            const tmpDir = path.dirname(testPath);
             const healedFileName = `temp-healed-${executionId}-${path.basename(testFile)}`;
             const healedPath = join(tmpDir, healedFileName);
             healedCopyPath = healedPath;
@@ -976,7 +993,7 @@ if (!unitPassed) {
             console.log(`[HEALING] HEALED PATH: ${healedPath}`);
 
             // Update the path to run the healed file
-            chosenTestFileToRun = join('tests', 'ui', 'generated', 'scripts', healedFileName);
+            chosenTestFileToRun = path.relative(projectDir, healedPath);
             healingSuccessful = true;  // TASK 7: Mark healing as successful
           } catch (err) {
             // TASK 7: Do NOT proceed with retry if healing failed
@@ -1082,8 +1099,8 @@ if (!unitPassed) {
         try { logger.info('PLAYWRIGHT_COMMAND', { commandToRun, execCommand, execArgs: execArgs.slice(0,20) }); } catch(e){}
         try { logger.info('EXECUTE_TEST_BEFORE_AWAIT', { execCommand, execArgs: execArgs.slice(0,10) }); } catch(e){}
         const result_output = await executeWithEarlyExit(execCommand, execArgs, {
-          // Run from pw-ai-agents directory where playwright.config.ts exists
-          cwd: pwAiAgentsDir,
+          // Run from the directory where playwright.config.ts exists
+          cwd: projectDir,
           maxBuffer: 50 * 1024 * 1024,
           env: childEnv,
           signal: options?.signal,
