@@ -8,7 +8,7 @@ import { useScripts } from '@/hooks/useScripts';
 import { useSession } from '@/hooks/useSession';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { compareRuns } from '@/utils/compare-runs';
-import { ExecutionPage } from './ExecutionPage';
+import { ExecutionPage, RepositoryTable } from './ExecutionPage';
 import { GitHubPage } from './GitHubPage';
 import { Totals } from './ReportsPage';
 import { HealingTable, HealingTotals } from './HealingPage';
@@ -61,6 +61,20 @@ it('lets only publishable scripts be chosen', () => {
   expect(html).toMatch(/aria-label="Select GEN-1" disabled=""/);
   expect(html).not.toMatch(/aria-label="Select GEN-2" disabled=""/);
   expect(html).toMatch(/Run it first.*Healing approved.*Ready/s);
+});
+
+it('does not offer a version again that is in a pull request, unless that was closed', () => {
+  const published = (key: string, state?: string, isCurrent = true) => script(key, { publishing: { canPublish: true }, pullRequest: { number: 9, url: 'u', state, isCurrent } });
+  useScripts.setState({ scripts: [published('GEN-1', 'merged'), published('GEN-2'), published('GEN-3', 'closed'), published('GEN-4', 'merged', false)] as any });
+  const html = renderToStaticMarkup(<GitHubPage />);
+  const isDisabled = (key: string) => new RegExp(`aria-label="Select ${key}" disabled=""`).test(html);
+  expect(['GEN-1', 'GEN-2', 'GEN-3', 'GEN-4'].map(isDisabled)).toEqual([true, true, false, false]);
+  expect(html).toMatch(/GEN-1.*>Merged<.*GEN-2.*>Waiting to be merged<.*GEN-3.*>Ready<.*Closed without merging.*GEN-4.*>Ready<.*earlier version/s);
+});
+
+it('counts the tests of a GitHub script and names the site it runs against', () => {
+  const html = renderToStaticMarkup(<RepositoryTable runs={{}} scripts={[{ path: 'tests/api.spec.ts', titles: ['reads', 'writes'], kind: 'written', addresses: ['https://app.test/a', 'https://app.test/b'] }]} />);
+  expect(html).toMatch(/api\.spec\.ts<.*2 tests<.*reads.*writes.*>app\.test</s);
 });
 
 it('counts healed passes apart from plain ones', () => {

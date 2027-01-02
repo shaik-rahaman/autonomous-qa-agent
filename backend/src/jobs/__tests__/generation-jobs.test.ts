@@ -1,6 +1,7 @@
 import fs from 'fs';
 import Groq from 'groq-sdk';
 import path from 'path';
+import { findCredentialProblem } from '../../github/secret-scan';
 import { MCPClient } from '../../mcp/client';
 import { TestManagementProvider } from '../../providers/test-management.provider';
 import { resolvePwAiAgentsGeneratedDir } from '../../utils/repo-utils';
@@ -113,4 +114,28 @@ it('stops after the current test case when cancelled', async () => {
   });
   expect(await finish(job)).toEqual(['generated', 'cancelled', 'cancelled']);
   expect(job.status).toBe('cancelled');
+});
+
+it('never copies a configured password from Jira into the files or to the LLM', async () => {
+  const steps = '1. Open the page\n2. Enter password "Zebra-4471"\n3. Enter the wrong password Zebra-4471x\nExpected Result: Home is shown';
+  const secretive = { getTestCase: async (key: string) => ({ key, summary: 'Sign in', content: steps }) } as unknown as TestManagementProvider;
+  const answer = (value: string) => `### 1\nawait page.goto("${url}");\n### 2\nawait page.getByLabel("Password").fill(${value});\n### 3\nawait page.getByLabel("Password").fill("Zebra-4471x");\n### 4\nawait expect(page.getByText("Home")).toBeVisible();`;
+  llm.mockResolvedValueOnce(answer('"<PASSWORD>"')).mockResolvedValueOnce(answer('testData("PASSWORD")'));
+  process.env.STAGE_TEST_DATA_PASSWORD = 'Zebra-4471';
+  try {
+    const job = new GenerationJobs(secretive).start('tester', [KEYS[0]], url, { name: 'STAGE', baseUrl: url });
+    expect(await finish(job)).toEqual(['generated']);
+    const { code, gherkin, testData } = job.items[0].result!;
+    expect(testData).toEqual(['PASSWORD']);
+    expect(gherkin).toContain('Enter password <PASSWORD>');
+    expect(code).toContain('fill(testData("PASSWORD"))');
+    // Another value is part of the test, and stays
+    expect(gherkin).toContain('wrong password Zebra-4471x');
+    const sent = JSON.stringify(llm.mock.calls);
+    for (const text of [code, gherkin, sent]) expect(text).not.toMatch(/Zebra-4471(?!x)/);
+    expect(llm.mock.calls[1][0].messages.pop().content).toContain('types "<PASSWORD>". Use testData("PASSWORD")');
+    expect(findCredentialProblem([gherkin.replace('Zebra-4471x', 'x')], ['Zebra-4471'])).toBeUndefined();
+  } finally {
+    delete process.env.STAGE_TEST_DATA_PASSWORD;
+  }
 });

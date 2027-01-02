@@ -9,7 +9,7 @@ import { assessScript } from '../github/evidence';
 import { GitHubApiError } from '../github/github.client';
 import { PublicationService } from '../github/publication.service';
 import { RepositoryScripts } from '../github/repository-scripts';
-import { findSecrets, getKnownSecrets } from '../github/secret-scan';
+import { findCredentialProblem, findSecrets, getKnownSecrets } from '../github/secret-scan';
 import { ExecutionItem, ExecutionJob, hashScript } from '../jobs/execution-jobs';
 import { readProjectContext } from '../jobs/project-context';
 import { findScriptProblems } from '../jobs/script-check';
@@ -68,6 +68,7 @@ export function createScriptRouter({ jobs, reviews, publications, repository }: 
     const item = run?.items.find((entry) => entry.key === key) as ExecutionItem | undefined;
     const isRunning = all.some((job) => job.type === 'execute' && job.items.some((entry) => entry.key === key && ['queued', 'running'].includes(entry.status)));
     const assessment = assessScript(key, saved.code, jobs, reviews);
+    const problem = findCredentialProblem([saved.code, saved.gherkin || ''], getKnownSecrets()) || assessment.problem;
     const publication = publications.list().find(({ tests, status }) => status === 'created' && tests.some(({ issueKey }) => issueKey === key));
     return {
       key,
@@ -84,7 +85,7 @@ export function createScriptRouter({ jobs, reviews, publications, repository }: 
         isCurrent: item.scriptHash === version,
       },
       isRunning,
-      publishing: { canPublish: !assessment.problem, outcome: assessment.evidence?.outcome, problem: assessment.problem && (isRunning ? 'It is being run now' : assessment.problem) },
+      publishing: { canPublish: !problem, outcome: assessment.evidence?.outcome, problem: problem && (isRunning ? 'It is being run now' : problem) },
       pullRequest: publication && { ...publication.pullRequest, createdAt: publication.createdAt, isCurrent: publication.tests.some((test) => test.issueKey === key && test.evidence?.scriptHash === version) },
     };
   };

@@ -15,13 +15,14 @@ import { FileManager } from '../utils/file-manager';
 import { logger } from '../utils/logger';
 import { resolvePwAiAgentsGeneratedDir } from '../utils/repo-utils';
 import { assessScript, Evidence } from './evidence';
-import { BRANCH_PREFIX, GitHubApiError, GitHubClient, PullRequest, TreeFile } from './github.client';
+import { BRANCH_PREFIX, GitHubApiError, GitHubClient, PullRequest, PullRequestState, TreeFile } from './github.client';
 import { buildBody, buildCommitMessage, buildTitle, PublishedTest } from './pull-request-text';
-import { findSecrets, getKnownSecrets, SecretFinding } from './secret-scan';
+import { findCredentialProblem, findSecrets, getKnownSecrets, SecretFinding } from './secret-scan';
 
 const GENERATED_DIR = resolvePwAiAgentsGeneratedDir(__dirname);
 const REPOSITORY_DIR = path.resolve(GENERATED_DIR, '..', '..', '..', '..');
 const SYSTEM_ACTOR = 'system';
+const MAX_REFRESHED = 100;
 
 export interface PreviewFile {
   path: string;
@@ -61,7 +62,7 @@ export interface PublicationEvent {
   at: string;
   /** "system" for what happened without a person */
   actor: string;
-  action: 'confirmed' | 'branch-created' | 'branch-reused' | 'pull-request-created' | 'failed';
+  action: 'confirmed' | 'branch-created' | 'branch-reused' | 'pull-request-created' | 'merged' | 'closed' | 'reopened' | 'failed';
   comment?: string;
 }
 
@@ -73,7 +74,8 @@ export interface Publication extends Verifiable {
   branch: string;
   title: string;
   commit?: string;
-  pullRequest?: { number: number; url: string };
+  /** state is what GitHub said when it was last asked. Without one it was open */
+  pullRequest?: { number: number; url: string; state?: PullRequestState };
   tests: PublishedTest[];
   history: PublicationEvent[];
 }
@@ -136,6 +138,23 @@ export class PublicationService {
   list(): Publication[] {
     this.reconcile();
     return this.store.list();
+  }
+
+  /** Asks GitHub what became of the pull requests. A merged one stays merged, so it is not asked about again */
+  async refresh(): Promise<Publication[]> {
+    if (!this.client) throw new PublicationError(this.settings.problem || 'GitHub is not set up', 503);
+    for (const record of this.list().slice(0, MAX_REFRESHED)) {
+      const { pullRequest, unverified, repository } = record;
+      // Saving signs a record, and one that was changed outside the app must not become trusted
+      if (!pullRequest || unverified || pullRequest.state === 'merged' || repository !== this.settings.repository) continue;
+      const { state, at, by } = await this.client.getPullRequestState(pullRequest.number);
+      // Another check may have been faster
+      const current = this.store.get(record.id)?.pullRequest?.state || 'open';
+      if (state === current) continue;
+      const entry = { ...event(SYSTEM_ACTOR, state === 'open' ? 'reopened' : state, by && `by ${by} on GitHub`), ...(at && { at }) };
+      this.store.save({ ...record, pullRequest: { ...pullRequest, state }, history: [...record.history, entry] });
+    }
+    return this.list();
   }
 
   /** @param actor who would publish it. Their name is part of the text, so nobody else can confirm this preview */
@@ -247,7 +266,7 @@ export class PublicationService {
         item.files.push({ path: filePath, change, diff, secrets });
       }
       const changed = item.files.filter(({ change }) => change !== 'unchanged');
-      if (!item.problem && item.files.some(({ secrets }) => secrets.length)) item.problem = 'It contains a credential. Use testData("NAME") in the script instead, then run it again';
+      item.problem = findCredentialProblem(contents.map(({ content }) => content), known) || item.problem;
       if (!item.problem && changed.length === 0) item.problem = `${BASE_BRANCH} already has this version`;
       items.push(item);
       if (item.problem) continue;

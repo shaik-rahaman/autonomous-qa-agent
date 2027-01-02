@@ -234,7 +234,7 @@ describe('what may be published', () => {
   it('no file that contains a credential, and the answer does not repeat it', async () => {
     save(KEY, code(KEY).replace('page.click("#a")', 'page.fill("#password", "hunter-two")'));
     ran();
-    expect(await problemOf()).toMatch(/contains a credential/);
+    expect(await problemOf()).toMatch(/contains a password or another credential/);
     const shown = await preview();
     expect(shown.items[0].files[0]).toMatchObject({ secrets: [{ line: 5, kind: 'a value typed into a password field' }] });
     expect(JSON.stringify(shown)).not.toContain('hunter-two');
@@ -437,5 +437,44 @@ describe('access', () => {
     const client = new GitHubClient('owner/repo', TOKEN, github.url);
     for (const branch of ['main', 'feature/phase-7']) await expect(client.createBranch(branch, 'x')).rejects.toThrow('Refused');
     expect(github.writes).toEqual([]);
+  });
+});
+
+describe('what became of a pull request', () => {
+  const refresh = async () => (await http.post('/github/pull-requests/refresh')).data.publications;
+
+  it('is read from GitHub when asked, and kept with who merged it', async () => {
+    ready(KEY);
+    await publishAll();
+    expect((await refresh())[0].pullRequest.state).toBeUndefined();
+    Object.assign(github.pulls[0], { state: 'closed', closed_at: '2027-01-02T03:00:00Z' });
+    expect((await refresh())[0].pullRequest.state).toBe('closed');
+    Object.assign(github.pulls[0], { state: 'open', closed_at: undefined });
+    expect((await refresh())[0].pullRequest.state).toBe('open');
+    Object.assign(github.pulls[0], { state: 'closed', merged_at: '2027-01-02T04:00:00Z', merged_by: { login: 'mona' } });
+    const [merged] = await refresh();
+    expect(merged.pullRequest.state).toBe('merged');
+    expect(merged.history.slice(-3).map(({ action }: any) => action)).toEqual(['closed', 'reopened', 'merged']);
+    expect(merged.history.at(-1)).toMatchObject({ actor: 'system', at: '2027-01-02T04:00:00Z', comment: 'by mona on GitHub' });
+
+    const asked = github.requests.length;
+    expect((await refresh())[0]).toEqual(merged);
+    expect(github.requests.length).toBe(asked);
+  });
+
+  it('is recorded once when two people check at the same time', async () => {
+    ready(KEY);
+    await publishAll();
+    Object.assign(github.pulls[0], { state: 'closed', merged_at: '2027-01-02T04:00:00Z' });
+    await Promise.all([refresh(), refresh()]);
+    expect(records()[0].history.filter(({ action }) => action === 'merged')).toHaveLength(1);
+  });
+
+  it('stays as it was when GitHub does not answer', async () => {
+    ready(KEY);
+    await publishAll();
+    github.failures.set('GET /pulls/1', { status: 500 });
+    expect((await http.post('/github/pull-requests/refresh')).status).toBe(502);
+    expect(records()[0].pullRequest).toEqual({ number: 1, url: 'https://github.test/pull/1' });
   });
 });

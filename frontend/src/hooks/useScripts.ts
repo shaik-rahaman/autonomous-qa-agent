@@ -26,7 +26,7 @@ export interface ScriptSummary {
   /** Waiting or running in any test run, also one that somebody else started */
   isRunning?: boolean;
   publishing: { canPublish: boolean; outcome?: string; problem?: string };
-  pullRequest?: { number: number; url: string; createdAt: string; isCurrent: boolean };
+  pullRequest?: { number: number; url: string; state?: 'open' | 'merged' | 'closed'; createdAt: string; isCurrent: boolean };
 }
 export interface Script extends ScriptSummary {
   editVersion: string;
@@ -49,6 +49,7 @@ interface Repository {
   branch: string;
   commit: string;
   scripts: RepositoryScript[];
+  temporaryCount?: number;
 }
 
 interface ScriptsState {

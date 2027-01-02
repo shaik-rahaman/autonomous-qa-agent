@@ -27,7 +27,10 @@ export const AppShell = ({ page, children }: { page: PageId; children: ReactNode
 
   const nav = useRef<HTMLElement>(null);
   // On a narrow screen the list scrolls sideways
-  useEffect(() => nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [page]);
+  useEffect(() => {
+    // Returns a promise in newer versions of Chrome, which React would take for a clean-up function
+    void nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [page]);
 
   return (
     <div className="flex h-screen flex-col md:flex-row">

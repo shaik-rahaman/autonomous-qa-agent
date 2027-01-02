@@ -180,7 +180,7 @@ An approved script counts as edited, so generating it again backs it up first.
 
 **Audit trail:** each review lists its events with time, actor and comment. A replacement also records the backup name and the checksums of the script before and after it. Decisions carry the username of the person who made them, and automatic events `system`. Records from before Phase 7 say `local`. Reviews are stored in `backend/data/reviews/<review id>.json`, which Git ignores, and the app never deletes them.
 
-**Keeping healed copies and backups out of Git:** `.gitignore` excludes `temp-healed-*` and `*.bak`, and CI fails if such a file is committed. Backups stay on disk until someone deletes them.
+**Keeping healed copies and backups out of Git:** `.gitignore` excludes `temp-healed-*` and `*.bak`, and CI fails if such a file is committed. The copies that the Healing Lab runs (`temp-*` in the generated scripts folder) and their list `.script-map.json` are excluded too, and the GitHub page leaves such files out. Backups stay on disk until someone deletes them.
 
 ### Publishing to GitHub
 
@@ -206,7 +206,7 @@ The backend removes the token from its environment when it starts, so no test pr
 | It equals a healed copy whose review is pending, rejected or superseded | Refused, even if it was copied in by hand and passed |
 | Only a healed copy of it passed | Refused |
 | Its latest run failed, it was not run, or it changed since | Refused until it is run again |
-| It contains a credential | Refused until the script is changed and run again |
+| It contains a credential | Refused until the script is generated again or changed, and run again. The script list says so before anyone runs it |
 
 **Preview and confirmation:** the preview shows each changed line, the branch, the title and the text of the pull request, and sends nothing. Its ID stands for all of these and for the person, so each publisher has to open the preview themselves. When the person confirms it, the backend works everything out again from the files and refuses if the ID differs. The text that was checked is the text that is sent.
 
@@ -218,6 +218,8 @@ The backend removes the token from its environment when it starts, so no test pr
 4. The pull request is opened. Its text has separate sections for execution results with Playwright's raw count, healing activity, human review of healings, and files. It names the publisher and the reviewers by username.
 
 **Duplicates and conflicts:** publishing is refused if an open pull request created by the app already changes one of the files, or if the branch exists with other content. A branch left by an attempt that failed at the last step is used again. If GitHub's answer is lost, the service looks for the pull request before it reports a failure. Only one pull request is created at a time.
+
+**Passwords in Jira steps:** when a step states a password that is configured for the chosen environment, generation writes `<PASSWORD>` in the Gherkin and the step title and `testData("PASSWORD")` in the code, and the LLM never sees the value. Any other password stays as written, because a step may test a wrong one. Such a script cannot be published until the value is replaced with `testData("NAME")`.
 
 **Credential scan:** `findSecrets` looks for known key formats, logins in addresses, passwords in text or typed into a password field, and the passwords and keys set in `backend/.env`. It reports the line and the kind, never the value.
 
@@ -443,6 +445,7 @@ Routes added for the platform. Existing routes keep their paths.
 | `POST /api/github/preview` | What a pull request for these test cases would contain. Sends nothing |
 | `POST /api/github/pull-requests` | Create the pull request of a confirmed preview |
 | `GET /api/github/pull-requests` | Records of the newest 100 pull requests |
+| `POST /api/github/pull-requests/refresh` | Ask GitHub which of them were merged or closed, and add that to the records |
 | `GET /api/auth/session` | Who is signed in, and whether the first account is still missing |
 | `POST /api/auth/login`, `POST /api/auth/logout` | Sign in and out |
 | `POST /api/auth/password` | Change one's own password, which signs out everywhere else |

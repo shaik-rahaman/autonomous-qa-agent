@@ -13,6 +13,13 @@ backend/data/jobs/
 backend/data/reviews/
 # Copies that self-healing runs. An approved change is made in the saved script instead
 temp-healed-*
+# Copies that the Healing Lab runs, and the list of them
+pw-ai-agents/tests/ui/generated/scripts/temp-*
+pw-ai-agents/tests/ui/generated/scripts/.script-map.json
+# What runs and tools leave behind
+failure-diagnostics/
+backend/tmp/last-fetch-*.json
+.playwright-mcp/
 # Scripts kept before they are replaced
 *.bak
 # Records of created pull requests

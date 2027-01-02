@@ -65,5 +65,14 @@ export function createGitHubRouter(publications: PublicationService): Router {
     res.json({ publications: publications.list().slice(0, LISTED_PUBLICATIONS) });
   });
 
+  /** POST /github/pull-requests/refresh - asks GitHub which were merged or closed. Changes nothing there */
+  router.post('/github/pull-requests/refresh', async (_req: Request, res: Response) => {
+    try {
+      res.json({ publications: (await publications.refresh()).slice(0, LISTED_PUBLICATIONS) });
+    } catch (error) {
+      fail(res, error);
+    }
+  });
+
   return router;
 }

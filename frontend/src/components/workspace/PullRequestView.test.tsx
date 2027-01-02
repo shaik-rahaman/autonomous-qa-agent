@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { Preview, PreviewItem, Publication } from '@/hooks/useGitHub';
-import { AccessCheck, PublicationEntry } from './PullRequestPanel';
+import { AccessCheck, PublicationEntry, Publications } from './PullRequestPanel';
 import { PullRequestView } from './PullRequestView';
 
 const good: PreviewItem = {
@@ -52,4 +52,11 @@ it('says whether the token works, and what only GitHub can show', () => {
   expect(show(null)).toContain('Check GitHub access');
   expect(show({ isReady: true })).toContain('check there that only this one is selected');
   expect(show({ isReady: false, problem: 'The token needs read and write access to Contents' })).toContain('access to Contents');
+});
+
+it('keeps merged and closed pull requests apart from those that wait', () => {
+  const entry = (number: number, state?: 'open' | 'merged' | 'closed') => ({ id: `${number}`, createdAt: 'x', status: 'created', branch: 'b', title: `T${number}`, pullRequest: { number, url: 'u', state }, tests: [], history: [] }) as Publication;
+  const html = renderToStaticMarkup(<Publications publications={[entry(1, 'merged'), entry(2), entry(3, 'closed')]} />);
+  expect(html).toMatch(/T2<.*Open<.*Finished \(2\).*T1<.*Merged<.*T3<.*Closed without merging</s);
+  expect(renderToStaticMarkup(<Publications publications={[entry(1, 'merged')]} />)).toContain('No pull request is waiting to be merged');
 });

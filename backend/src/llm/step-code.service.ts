@@ -28,7 +28,7 @@ RULES
 1. Write code for every step, in order. Never skip, merge or add steps.
 2. Step 1 always starts by opening the target URL exactly as given, even if the step does not say so. A step that says to log in also fills in the username and password and presses the button.
 3. Only "page", "expect" and "testData" exist. Each step is its own function, so variables are not shared between steps.
-4. Typed values: if the test case states the value, use that exact text. If it does not, use testData("NAME") with a short name in capitals. NEVER invent or guess a value, username or password. Use the same name for the same value everywhere.
+4. Typed values: if the test case states the value, use that exact text. If it does not, use testData("NAME") with a short name in capitals. NEVER invent or guess a value, username or password. Use the same name for the same value everywhere. A name such as <PASSWORD> in a step stands for testData("PASSWORD").
 5. Steps marked [CHECK] must contain "await expect(...)" on something in the page that proves the step. Use matchers that wait, such as toBeVisible, toContainText and toHaveURL. When a table is listed, check what it shows with toContainText on the table.
 6. Never use if, try, catch, page.evaluate or page.waitForTimeout.
 7. Use the listed page elements where they fit, with exactly the code in "use". They are grouped by page. Prefer getByRole with a name, then getByLabel, getByPlaceholder and getByTestId. Never use XPath, and no CSS selector that is not listed. On pages that are not listed use getByRole with a name for links, menu items, buttons and headings, and getByLabel or getByPlaceholder for fields. Words are often repeated in a menu and a heading, so use getByText only for text that is none of these.

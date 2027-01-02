@@ -37,11 +37,14 @@ export class RepositoryScripts {
     private folder = path.join(resolveRepoRootFrom(__dirname), 'backend', 'data', 'repository')
   ) {}
 
-  async list(): Promise<{ repository: string; branch: string; commit: string; scripts: RepositoryScript[] }> {
+  async list(): Promise<{ repository: string; branch: string; commit: string; scripts: RepositoryScript[]; temporaryCount: number }> {
     const { commit, blobs } = await this.readFiles();
     const paths = [...blobs.keys()].filter((name) => SCRIPT_PATH.test(name) && isSafe(name)).sort();
     const contents = await this.readAll(paths, blobs);
-    return { repository: this.settings.repository, branch: BASE_BRANCH, commit, scripts: paths.map((name) => describe(name, contents.get(name)!)) };
+    const all = paths.map((name) => describe(name, contents.get(name)!));
+    // Copies that the Healing Lab once left behind. They are not tests anyone would run
+    const scripts = all.filter(({ kind }) => kind !== 'temporary');
+    return { repository: this.settings.repository, branch: BASE_BRANCH, commit, scripts, temporaryCount: all.length - scripts.length };
   }
 
   /** One script, or undefined when the repository does not have it. */

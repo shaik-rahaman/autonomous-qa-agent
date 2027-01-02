@@ -10,6 +10,7 @@ import { mapUrls } from '../execution/spec-inspector';
 import { isCheck, TestStep } from '../jira/test-steps';
 import { DOMElement } from '../types';
 import { resolvePwAiAgentsGeneratedDir } from '../utils/repo-utils';
+import { PLACEHOLDER } from './stated-credentials';
 import { ProjectCode, ProjectContext } from './project-context';
 
 export interface SpecInput {
@@ -210,7 +211,9 @@ function checkBlock(
       }
       if (ts.isStringLiteralLike(node)) {
         isKnown = true;
-        if (!jiraText.includes(node.text.toLowerCase())) report(`types "${node.text}", which is not in Jira. Use testData("NAME")`);
+        const placeholder = node.text.match(PLACEHOLDER);
+        if (placeholder) report(`types "${node.text}". Use testData("${placeholder[1]}")`);
+        else if (!jiraText.includes(node.text.toLowerCase())) report(`types "${node.text}", which is not in Jira. Use testData("NAME")`);
         return;
       }
       if (ts.isTemplateExpression(node)) report('typed values cannot be built from templates');

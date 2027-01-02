@@ -52,10 +52,10 @@ it('offers each role only what it may do', () => {
   const html = () => [<GenerationPage />, <ExecutionPage />, <GitHubPage />].map((page) => renderToStaticMarkup(page)).join('');
   signIn(['view', 'run-tests']);
   expect(html()).toMatch(/Regenerate 1 script.*Run 1 script/s);
-  expect(html()).not.toContain('Review changes of');
+  expect(html()).not.toContain('Review changes<');
   signIn(['view', 'review', 'publish']);
   expect(html()).not.toMatch(/enerate 1 script|Run 1 script/);
-  expect(html()).toContain('Review changes of');
+  expect(html()).toContain('Review changes<');
 });
 
 it('lists and opens Administration only for an administrator', () => {

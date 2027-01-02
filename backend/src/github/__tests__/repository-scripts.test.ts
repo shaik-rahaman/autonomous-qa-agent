@@ -42,16 +42,16 @@ afterEach(async () => {
 });
 
 it('lists the scripts of the base branch, and reads each file once', async () => {
-  const { scripts: found, branch } = await scripts.list();
+  const { scripts: found, branch, temporaryCount } = await scripts.list();
   expect(branch).toBe('main');
   expect(found.map(({ path: name, kind, issueKey }) => [path.basename(name), kind, issueKey])).toEqual([
     ['GEN-9.spec.ts', 'generated', 'GEN-9'],
-    ['temp-1.spec.ts', 'temporary', undefined],
     ['login.spec.ts', 'written', undefined],
     ['variable.spec.ts', 'written', undefined],
   ]);
   expect(found[0].addresses).toEqual(['https://other.test/']);
-  expect(found[3].problem).toMatch(/variable/);
+  expect(temporaryCount).toBe(1);
+  expect(found[2].problem).toMatch(/variable/);
   const before = github.requests.length;
   await scripts.list();
   expect(github.requests.slice(before).filter(({ path: name }) => name.includes('blobs'))).toEqual([]);

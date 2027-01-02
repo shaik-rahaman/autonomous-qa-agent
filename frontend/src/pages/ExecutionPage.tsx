@@ -49,7 +49,26 @@ const GeneratedScripts = ({ scripts, ...choice }: Choice & { scripts: ScriptSumm
   </div>
 );
 
-const KIND: Record<RepositoryScript['kind'], string> = { generated: 'Published from this app', written: 'Written by hand', temporary: 'Temporary file' };
+const hostOf = (address: string) => {
+  try {
+    return new URL(address).host;
+  } catch {
+    return address;
+  }
+};
+/** One test is shown by name. Several are counted, and listed on request */
+const Titles = ({ titles, path }: Pick<RepositoryScript, 'titles' | 'path'>) => {
+  const file = path.split('/').pop();
+  if (titles.length < 2) return <p className="font-medium text-gray-50">{titles[0] || file}</p>;
+  return (
+    <>
+      <p className="font-medium text-gray-50">{file}</p>
+      <details className="text-xs text-gray-300"><summary className="cursor-pointer">{titles.length} tests</summary><ul className="my-1 list-disc pl-5">{titles.map((title) => <li key={title}>{title}</li>)}</ul></details>
+    </>
+  );
+};
+
+const KIND: Record<RepositoryScript['kind'], string> = { generated: 'Generated', written: 'Written by hand', temporary: 'Temporary file' };
 export const RepositoryTable = ({ scripts, runs, ...choice }: Partial<Choice> & { scripts: RepositoryScript[]; runs: Record<string, LatestRun> }) => {
   const { chosen, onChange } = choice;
   const isChoice = !!chosen && !!onChange;
@@ -57,19 +76,19 @@ export const RepositoryTable = ({ scripts, runs, ...choice }: Partial<Choice> & 
   return (
     <div className="max-h-[32rem] overflow-auto">
       <table className={TABLE}>
-        <thead><tr>{isChoice && <th><Check chosen={chosen} onChange={onChange} label="Select all GitHub scripts that can be run" keys={runnable} /></th>}<th>Script</th><th>Issue</th><th>Origin</th><th>Opens</th><th>Latest result</th></tr></thead>
+        <thead><tr>{isChoice && <th><Check chosen={chosen} onChange={onChange} label="Select all GitHub scripts that can be run" keys={runnable} /></th>}<th>Script</th><th>Issue</th><th>Source</th><th>Runs against</th><th>Latest result</th></tr></thead>
         <tbody>
           {scripts.map((script) => (
             <tr key={script.path}>
               {isChoice && <td><Check chosen={chosen} onChange={onChange} label={`Select ${script.path}`} keys={[script.path]} disabled={!!script.problem} /></td>}
               <td className="min-w-72">
-                <p className="text-gray-50">{script.titles.join(', ') || script.path.split('/').pop()}</p>
+                <Titles {...script} />
                 <p className="break-all text-xs text-gray-400">{script.path}</p>
                 {script.problem && <p className="mt-1 text-xs text-yellow-400">Cannot be run here: {script.problem}</p>}
               </td>
               <td className="whitespace-nowrap font-mono text-xs leading-5">{script.issueKey || '–'}</td>
               <td className="whitespace-nowrap">{KIND[script.kind]}</td>
-              <td className="min-w-40 break-all text-xs leading-5">{script.addresses.join(', ') || 'The chosen environment'}</td>
+              <td className="min-w-40" title={script.addresses.join('\n') || undefined}>{[...new Set(script.addresses.map(hostOf))].join(', ') || 'Chosen environment'}</td>
               <td><Latest run={runs[script.path]} /></td>
             </tr>
           ))}

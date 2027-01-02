@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { TestManagementProvider } from '../providers/test-management.provider';
-import { Environment } from '../config/environments';
+import { Environment, getTestData } from '../config/environments';
 import { JobStore, StoredJob } from '../store/job-store';
 import { logger } from '../utils/logger';
 import { PageExplorer } from './page-explorer';
@@ -69,7 +69,7 @@ export class GenerationJobs {
           const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
           throw new Error(`Could not read the page at ${job.url}, so no script was generated. ${reason}`);
         });
-        item.result = await generateTestCase(item.key, job.url, page, this.provider, environment?.baseUrl, (steps) => explorer.readLater(steps));
+        item.result = await generateTestCase(item.key, job.url, page, this.provider, environment?.baseUrl, (steps) => explorer.readLater(steps), getTestData(environment?.name));
         item.status = 'generated';
       } catch (error) {
         item.error = describe(error);

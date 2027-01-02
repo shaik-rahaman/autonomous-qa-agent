@@ -308,6 +308,14 @@ describe('the script library', () => {
     expect(data.scripts.find(({ key }: any) => key === KEY)).toMatchObject({ summary: 'Log in', isEdited: false, publishing: { canPublish: false, problem: expect.stringMatching(/has not been run/) } });
   });
 
+  it('says that a script with a password cannot be published, before anyone runs it', async () => {
+    FileManager.saveCheckedTest(KEY, code.replace('await expect', 'await page.getByPlaceholder("Password").fill("zebra-4471");\n  await expect'), 'Feature: Log in');
+    const { data } = await (await as('rita')).get('/api/scripts');
+    const { publishing } = data.scripts.find(({ key }: any) => key === KEY);
+    expect(publishing).toMatchObject({ canPublish: false, problem: expect.stringMatching(/contains a password.*Generate it again/) });
+    expect(JSON.stringify(data)).not.toContain('zebra-4471');
+  });
+
   it('saves an edit with a backup, and refuses an outdated one', async () => {
     FileManager.saveCheckedTest(KEY, code, 'Feature: Log in');
     const http = await as('quinn');

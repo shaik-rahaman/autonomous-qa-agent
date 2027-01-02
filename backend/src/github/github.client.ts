@@ -24,6 +24,8 @@ export interface PullRequest {
   branch: string;
 }
 
+export type PullRequestState = 'open' | 'merged' | 'closed';
+
 export interface TreeFile {
   path: string;
   content: string;
@@ -89,6 +91,13 @@ export class GitHubClient {
   async listOpenPullRequests(branch?: string): Promise<PullRequest[]> {
     const head = branch ? `&head=${encodeURIComponent(`${this.owner}:${branch}`)}` : '';
     return (await this.list(`/pulls?state=open&base=${BASE_BRANCH}${head}`)).map(toPullRequest);
+  }
+
+  /** Whether it was merged or closed, when, and by whom if GitHub says so. */
+  async getPullRequestState(number: number): Promise<{ state: PullRequestState; at?: string; by?: string }> {
+    const data = await this.call('get', `/pulls/${number}`);
+    if (data.merged_at) return { state: 'merged', at: data.merged_at, by: data.merged_by?.login };
+    return data.state === 'closed' ? { state: 'closed', at: data.closed_at } : { state: 'open' };
   }
 
   async listPullRequestFiles(number: number): Promise<string[]> {

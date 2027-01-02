@@ -41,6 +41,7 @@ const RULES: [method: string, path: RegExp, permission: Permission, action: stri
   ['POST', /^\/reviews\/[^/]+\/reject$/, 'review', 'reject-healing'],
   ['POST', /^\/github\/(check|preview)$/, 'publish', ''],
   ['POST', /^\/github\/pull-requests$/, 'publish', 'create-pull-request'],
+  ['POST', /^\/github\/pull-requests\/refresh$/, 'view', ''],
   ['POST', /^\/executions$/, 'administer', 'add-result'],
   ['GET', /^\/(debug\/.*|playwright-health)$/, 'administer', ''],
   ['GET', /^\/(users|audit|settings)$/, 'administer', ''],
